@@ -14,13 +14,13 @@
 | `main` | `origin/main` | 上游镜像，只快进，不直接提交 |
 | `custom` | 无（本地开发分支） | 定制功能，日常开发在这里 |
 
-`custom` 从 `main` 建立，已设置为默认推送目标 `origin`。首次推送时执行：
+`custom` 从 `main` 建立，仓库已设置 `remote.pushDefault=origin`，推送默认发往 fork，不需要每次写 `<remote>`。远端目前还没有这个分支，首次推送需要显式建立跟踪：
 
 ```powershell
 git push -u origin custom
 ```
 
-推送成功后才建立跟踪关系；在远端分支存在之前 `git status` 会提示 `upstream` 之外的分支没有上游对应。
+建立跟踪之前 `git status --branch` 只显示 `## custom`，不会有 `ahead`/`behind` 计数；推送成功后显示 `## custom...origin/custom`。
 
 ## 已写入的本地配置
 
