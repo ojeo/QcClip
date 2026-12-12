@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - dev
+      - custom
   pull_request:
   workflow_dispatch:
 
