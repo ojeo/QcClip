@@ -27,3 +27,8 @@
 3.git提交前规范
 - 提交前在项目根目录运行 `cargo fmt`
 - 仅格式化改动使用 `style` 前缀单独提交
+
+4.分支规范
+- 本仓库是上游 `mosheng1/QcClip` 的 fork，上游远程为 `upstream`，只读拉取
+- `main` 跟踪 `origin/main`，只快进，不直接提交；定制功能全部在 `custom` 分支开发
+- 同步上游用 `pwsh -File scripts/sync-upstream.ps1`，细节见 [docs/fork-workflow.md](docs/fork-workflow.md)
