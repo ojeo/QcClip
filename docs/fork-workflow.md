@@ -55,13 +55,16 @@ git merge upstream/main
 
 ## 更新 main 镜像
 
-`main` 只做快进，不产生本地提交：
+`main` 只做快进，不产生本地提交，也不包含本仓库新增的脚本和文档，所以 `scripts/sync-upstream.ps1` 不在 `main` 上，这条路径用 git 命令手工完成：
 
 ```powershell
 git switch main
 git merge --ff-only upstream/main
 git push origin main
+git switch custom
 ```
+
+同步脚本只在 `custom` 上运行。
 
 ## 冲突处理
 
