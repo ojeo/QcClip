@@ -70,7 +70,13 @@ function Show-Divergence {
 
 Push-Location $projectRoot
 try {
-    Invoke-Git -Arguments @('remote', 'get-url', $Remote) | Out-Null
+    $remoteCheck = Invoke-Git -Arguments @('remote', 'get-url', $Remote) -AllowFailure
+    if ($remoteCheck.ExitCode -ne 0) {
+        if ($Remote -eq 'upstream') {
+            throw '远程 upstream 不存在。首次使用请执行：git remote add upstream https://github.com/mosheng1/QcClip.git'
+        }
+        throw "远程 $Remote 不存在，请先用 git remote add 添加。"
+    }
     $upstreamRef = "$Remote/$UpstreamBranch"
     $branch = Get-CurrentBranch
     Write-Host "当前分支：$branch，上游引用：$upstreamRef"
