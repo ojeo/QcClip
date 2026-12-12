@@ -414,6 +414,44 @@ impl SettingsWindowView {
                     );
                 }
             });
+        let reset_tab_on_window_show_switch =
+            Switch::new("settings-clipboard-reset-tab-on-window-show")
+                .large()
+                .checked(clipboard.reset_tab_on_window_show)
+                .accessibility_label(
+                    translator.translate("settings.clipboard.reset_tab_on_window_show"),
+                )
+                .on_click({
+                    let view = view.clone();
+                    let save_error = save_error.clone();
+                    move |checked, _, cx| {
+                        persist_clipboard_change(
+                            view.clone(),
+                            move |clipboard| clipboard.reset_tab_on_window_show = *checked,
+                            save_error.clone(),
+                            cx,
+                        );
+                    }
+                });
+        let clear_filters_on_window_show_switch =
+            Switch::new("settings-clipboard-clear-filters-on-window-show")
+                .large()
+                .checked(clipboard.clear_filters_on_window_show)
+                .accessibility_label(
+                    translator.translate("settings.clipboard.clear_filters_on_window_show"),
+                )
+                .on_click({
+                    let view = view.clone();
+                    let save_error = save_error.clone();
+                    move |checked, _, cx| {
+                        persist_clipboard_change(
+                            view.clone(),
+                            move |clipboard| clipboard.clear_filters_on_window_show = *checked,
+                            save_error.clone(),
+                            cx,
+                        );
+                    }
+                });
         let confirm_favorite_removal_switch =
             Switch::new("settings-clipboard-confirm-favorite-removal")
                 .large()
@@ -547,6 +585,32 @@ impl SettingsWindowView {
                             .into(),
                     ),
                     auto_clear_search_switch,
+                ),
+            )
+            .child(
+                self.setting_row(
+                    theme,
+                    translator.translate("settings.clipboard.reset_tab_on_window_show"),
+                    Some(
+                        translator
+                            .translate("settings.clipboard.reset_tab_on_window_show_description")
+                            .into(),
+                    ),
+                    reset_tab_on_window_show_switch,
+                ),
+            )
+            .child(
+                self.setting_row(
+                    theme,
+                    translator.translate("settings.clipboard.clear_filters_on_window_show"),
+                    Some(
+                        translator
+                            .translate(
+                                "settings.clipboard.clear_filters_on_window_show_description",
+                            )
+                            .into(),
+                    ),
+                    clear_filters_on_window_show_switch,
                 ),
             )
             .child(settings_section_title(
@@ -1045,6 +1109,8 @@ fn reset_main_window_fields(clipboard: &mut ClipboardConfig) {
     clipboard.auto_scroll_to_top = default.auto_scroll_to_top;
     clipboard.auto_focus_search = default.auto_focus_search;
     clipboard.auto_clear_search = default.auto_clear_search;
+    clipboard.reset_tab_on_window_show = default.reset_tab_on_window_show;
+    clipboard.clear_filters_on_window_show = default.clear_filters_on_window_show;
     clipboard.mouse_left_behavior = default.mouse_left_behavior;
     clipboard.mouse_middle_behavior = default.mouse_middle_behavior;
     clipboard.page_hover_switch = default.page_hover_switch;

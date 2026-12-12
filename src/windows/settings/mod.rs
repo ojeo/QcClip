@@ -533,6 +533,18 @@ fn search_target_specs() -> &'static [SearchTargetSpec] {
         },
         SearchTargetSpec {
             page: MainWindow,
+            title_key: "settings.clipboard.reset_tab_on_window_show",
+            description_key: Some("settings.clipboard.reset_tab_on_window_show_description"),
+            ratio: 0.41,
+        },
+        SearchTargetSpec {
+            page: MainWindow,
+            title_key: "settings.clipboard.clear_filters_on_window_show",
+            description_key: Some("settings.clipboard.clear_filters_on_window_show_description"),
+            ratio: 0.43,
+        },
+        SearchTargetSpec {
+            page: MainWindow,
             title_key: "settings.clipboard.mouse_left_behavior",
             description_key: Some("settings.clipboard.mouse_left_behavior_description"),
             ratio: 0.46,

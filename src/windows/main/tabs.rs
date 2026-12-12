@@ -240,6 +240,15 @@ impl FilterSelection {
         self.hovered.take().is_some()
     }
 
+    /// 清空已选与悬停的筛选项，返回是否发生了变化。
+    pub fn clear_all(&mut self) -> bool {
+        self.pointer_filter = None;
+        let had_hovered = self.hovered.take().is_some();
+        let had_selected = !self.selected.is_empty();
+        self.selected.clear();
+        had_hovered || had_selected
+    }
+
     pub fn retain_visible(&mut self, layout: &TabBarLayout) -> bool {
         let count = self.selected.len();
         self.selected
@@ -376,5 +385,22 @@ mod tests {
                 SymbolCategoryId::Gallery,
             ]
         );
+    }
+
+    #[test]
+    fn clear_all_drops_selected_and_hovered_filters() {
+        let mut filters = FilterSelection::default();
+        assert!(!filters.clear_all());
+
+        filters.toggle(FilterId::Text);
+        filters.toggle(FilterId::Link);
+        filters.set_hovered(FilterId::Image, true);
+        assert!(filters.clear_all());
+
+        assert!(!filters.is_selected(FilterId::Text));
+        assert!(!filters.is_selected(FilterId::Link));
+        assert!(!filters.is_hovered(FilterId::Image));
+        assert!(filters.active_filters().next().is_none());
+        assert!(!filters.clear_all());
     }
 }

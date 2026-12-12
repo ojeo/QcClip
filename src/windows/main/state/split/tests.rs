@@ -98,6 +98,32 @@ impl Fixture {
         cx.run_until_parked();
     }
 
+    fn set_window_show_resets(
+        &self,
+        reset_tab: bool,
+        clear_filters: bool,
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let mut config = crate::config::AppConfig {
+                clipboard: crate::config_runtime::clipboard_config(cx),
+                ..Default::default()
+            };
+            config.clipboard.reset_tab_on_window_show = reset_tab;
+            config.clipboard.clear_filters_on_window_show = clear_filters;
+            let path = self.directory.path().join("config.json");
+            std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+            crate::config_runtime::ConfigRuntime::reload(path, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn persisted_state(&self) -> crate::state_runtime::PersistedState {
+        let content =
+            std::fs::read_to_string(self.directory.path().join("state.json")).unwrap_or_default();
+        serde_json::from_str(&content).unwrap_or_default()
+    }
+
     fn open_window(&self, cx: &mut gpui::TestAppContext) -> gpui::AnyWindowHandle {
         let main = self.main.clone();
         cx.update(MenuService::install);
@@ -1358,5 +1384,137 @@ fn tags_panel_visibility_changes_only_on_click_in_both_modes(cx: &mut gpui::Test
             !fixture.main.read_with(cx, |main, _| main.tags_panel_open),
             "再次点击应收起面板，即使筛选悬停切换已开启"
         );
+    }
+}
+
+#[gpui::test]
+fn window_show_reset_tab_returns_to_clipboard_and_stops_remembering(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.main.update(cx, |main, cx| {
+        main.select_tab(TabId::Favorites, cx);
+        main.select_symbol_category(SymbolCategoryId::Symbols, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fixture.persisted_state().main_window.active_tab,
+        TabId::Favorites
+    );
+
+    fixture.main.update(cx, |main, cx| {
+        main.select_tab(TabId::Emoji, cx);
+    });
+    cx.run_until_parked();
+    fixture.set_window_show_resets(true, false, cx);
+
+    fixture
+        .main
+        .update(cx, |main, cx| main.prepare_window_shown(cx));
+    cx.run_until_parked();
+
+    fixture.main.read_with(cx, |main, _| {
+        assert_eq!(main.active_tab, TabId::Clipboard);
+        assert_eq!(main.symbol_category, SymbolCategoryId::Emoji);
+    });
+    let panes = fixture.panes(cx);
+    assert!(panes[0].read_with(cx, |pane, _| pane.pane_active));
+    assert!(!panes[1].read_with(cx, |pane, _| pane.pane_active));
+
+    let persisted = fixture.persisted_state();
+    assert_eq!(persisted.main_window.active_tab, TabId::Clipboard);
+    assert_eq!(
+        persisted.main_window.symbol_category,
+        SymbolCategoryId::Emoji
+    );
+
+    // 开启期间切换页面不再写入状态文件。
+    fixture.main.update(cx, |main, cx| {
+        main.select_tab(TabId::Favorites, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fixture.persisted_state().main_window.active_tab,
+        TabId::Clipboard
+    );
+}
+
+#[gpui::test]
+fn window_show_clear_filters_clears_types_tags_and_category(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.main.update(cx, |main, cx| {
+        main.select_tab(TabId::Emoji, cx);
+        main.select_symbol_category(SymbolCategoryId::Gallery, cx);
+        main.filters.toggle(FilterId::Text);
+        main.selected_tag_ids.insert(7);
+        main.tags_match_all = true;
+    });
+    cx.run_until_parked();
+    fixture.set_window_show_resets(false, true, cx);
+
+    fixture
+        .main
+        .update(cx, |main, cx| main.prepare_window_shown(cx));
+    cx.run_until_parked();
+
+    fixture.main.read_with(cx, |main, _| {
+        // 只清筛选时页面保持不变。
+        assert_eq!(main.active_tab, TabId::Emoji);
+        assert!(!main.filters.is_selected(FilterId::Text));
+        assert!(main.filters.active_filters().next().is_none());
+        assert!(main.selected_tag_ids.is_empty());
+        assert!(!main.tags_match_all);
+        assert_eq!(main.symbol_category, SymbolCategoryId::Emoji);
+    });
+}
+
+#[gpui::test]
+fn window_show_resets_are_independent(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(cx);
+    fixture.main.update(cx, |main, cx| {
+        main.select_tab(TabId::Favorites, cx);
+        main.filters.toggle(FilterId::Image);
+        main.selected_tag_ids.insert(3);
+    });
+    cx.run_until_parked();
+    fixture.set_window_show_resets(true, false, cx);
+
+    fixture
+        .main
+        .update(cx, |main, cx| main.prepare_window_shown(cx));
+    cx.run_until_parked();
+
+    fixture.main.read_with(cx, |main, _| {
+        assert_eq!(main.active_tab, TabId::Clipboard);
+        assert!(main.filters.is_selected(FilterId::Image));
+        assert_eq!(main.selected_tag_ids.len(), 1);
+    });
+}
+
+#[gpui::test]
+fn window_show_clear_filters_keeps_split_scroll_position(cx: &mut gpui::TestAppContext) {
+    let fixture = Fixture::new(cx);
+    let panes = fixture.panes(cx);
+    panes[0].update(cx, |pane, _| {
+        pane.list_scroll_handle
+            .as_ref()
+            .set_offset(gpui::point(px(0.0), px(-120.0)))
+    });
+    fixture.main.update(cx, |main, _| {
+        main.filters.toggle(FilterId::Text);
+    });
+    fixture.set_window_show_resets(false, true, cx);
+
+    fixture
+        .main
+        .update(cx, |main, cx| main.prepare_window_shown(cx));
+    cx.run_until_parked();
+
+    assert_eq!(
+        panes[0].read_with(cx, |pane, _| pane.list_scroll_handle.offset().y),
+        px(-120.0)
+    );
+    for pane in &panes {
+        pane.read_with(cx, |pane, _| {
+            assert!(!pane.filters.is_selected(FilterId::Text));
+        });
     }
 }

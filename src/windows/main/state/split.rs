@@ -217,6 +217,14 @@ impl MainWindow {
     }
 
     pub(super) fn refresh_split_panes(&self, cx: &mut Context<Self>) {
+        self.refresh_split_panes_with_scroll(cx, false);
+    }
+
+    pub(super) fn refresh_split_panes_with_scroll(
+        &self,
+        cx: &mut Context<Self>,
+        keep_scroll: bool,
+    ) {
         let Some(panes) = self.split_panes.clone() else {
             return;
         };
@@ -227,7 +235,11 @@ impl MainWindow {
                 pane.selected_tag_ids = self.selected_tag_ids.clone();
                 pane.tags_match_all = self.tags_match_all;
                 pane.tags = self.tags.clone();
-                pane.refresh_history(cx);
+                if keep_scroll {
+                    pane.refresh_history_keeping_scroll(cx);
+                } else {
+                    pane.refresh_history(cx);
+                }
             });
         }
     }

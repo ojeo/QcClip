@@ -716,6 +716,20 @@ fn read_clipboard(object: &Map<String, Value>, warnings: &mut Vec<String>) -> Cl
             default.auto_clear_search,
             warnings,
         ),
+        reset_tab_on_window_show: read_field(
+            object,
+            "resetTabOnWindowShow",
+            "clipboard.resetTabOnWindowShow",
+            default.reset_tab_on_window_show,
+            warnings,
+        ),
+        clear_filters_on_window_show: read_field(
+            object,
+            "clearFiltersOnWindowShow",
+            "clipboard.clearFiltersOnWindowShow",
+            default.clear_filters_on_window_show,
+            warnings,
+        ),
         confirm_favorite_removal: read_field(
             object,
             "confirmFavoriteRemoval",
@@ -1188,6 +1202,45 @@ mod tests {
         assert!(invalid.config.clipboard.tags_multi_select);
         assert_eq!(invalid.warnings.len(), 1);
         assert!(invalid.warnings[0].contains("clipboard.tagsMultiSelect"));
+    }
+
+    #[test]
+    fn window_show_resets_default_to_disabled_and_round_trip() {
+        for content in [
+            "{}",
+            r#"{"clipboard":{"autoClearSearch":true,"clearTagsOnTabSwitch":true}}"#,
+        ] {
+            let loaded = super::from_str(content).expect("无法读取窗口显示重置配置");
+            assert!(!loaded.config.clipboard.reset_tab_on_window_show);
+            assert!(!loaded.config.clipboard.clear_filters_on_window_show);
+            assert!(loaded.warnings.is_empty());
+        }
+
+        for (reset_tab, clear_filters) in [(false, true), (true, false), (true, true)] {
+            let loaded = super::from_str(&format!(
+                r#"{{"clipboard":{{"resetTabOnWindowShow":{reset_tab},"clearFiltersOnWindowShow":{clear_filters}}}}}"#,
+            ))
+            .expect("无法读取窗口显示重置配置");
+            assert_eq!(loaded.config.clipboard.reset_tab_on_window_show, reset_tab);
+            assert_eq!(
+                loaded.config.clipboard.clear_filters_on_window_show,
+                clear_filters
+            );
+            assert!(loaded.warnings.is_empty());
+            let saved = serde_json::to_string(&loaded.config).expect("无法保存窗口显示重置配置");
+            assert_eq!(
+                super::from_str(&saved)
+                    .expect("无法重新读取窗口显示重置配置")
+                    .config,
+                loaded.config,
+            );
+        }
+
+        let invalid = super::from_str(r#"{"clipboard":{"resetTabOnWindowShow":"true"}}"#)
+            .expect("无法读取字段无效的窗口显示重置配置");
+        assert!(!invalid.config.clipboard.reset_tab_on_window_show);
+        assert_eq!(invalid.warnings.len(), 1);
+        assert!(invalid.warnings[0].contains("clipboard.resetTabOnWindowShow"));
     }
 
     #[test]

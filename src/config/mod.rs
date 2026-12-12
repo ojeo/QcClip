@@ -904,6 +904,10 @@ pub struct ClipboardConfig {
     pub auto_scroll_to_top: bool,
     pub auto_focus_search: bool,
     pub auto_clear_search: bool,
+    /// 每次显示主窗口时把当前页面重置为剪贴板，并停止记忆页面与符号分类。
+    pub reset_tab_on_window_show: bool,
+    /// 每次显示主窗口时清空类型筛选、标签筛选和符号分类。
+    pub clear_filters_on_window_show: bool,
     pub clear_tags_on_tab_switch: bool,
     pub tags_multi_select: bool,
     pub tags_panel_external: bool,
@@ -1184,6 +1188,8 @@ impl Default for ClipboardConfig {
             auto_scroll_to_top: false,
             auto_focus_search: false,
             auto_clear_search: false,
+            reset_tab_on_window_show: false,
+            clear_filters_on_window_show: false,
             clear_tags_on_tab_switch: false,
             tags_multi_select: true,
             tags_panel_external: true,

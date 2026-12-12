@@ -292,8 +292,14 @@ impl MainWindow {
 
     pub(super) fn persist_state(&self, cx: &mut Context<Self>) {
         let mut state = state_runtime::state(cx);
-        state.main_window.active_tab = self.active_tab;
-        state.main_window.symbol_category = self.symbol_category;
+        // 开启「显示时重置页面」后不再记忆页面与符号分类，状态文件保持默认值。
+        if crate::config_runtime::clipboard_config(cx).reset_tab_on_window_show {
+            state.main_window.active_tab = TabId::Clipboard;
+            state.main_window.symbol_category = SymbolCategoryId::Emoji;
+        } else {
+            state.main_window.active_tab = self.active_tab;
+            state.main_window.symbol_category = self.symbol_category;
+        }
         state.main_window.gallery_sort = self.gallery_sort;
         if let Err(error) = state_runtime::set_state(state, cx) {
             tracing::error!("保存界面状态失败：{error}");
@@ -637,6 +643,7 @@ impl MainWindow {
     }
 
     pub(crate) fn prepare_window_shown(&mut self, cx: &mut Context<Self>) {
+        self.apply_window_show_resets(cx);
         if let Some(panes) = self.split_panes.clone() {
             for pane in panes {
                 pane.update(cx, |pane, cx| {
@@ -657,6 +664,98 @@ impl MainWindow {
             self.multi_selection_anchor = None;
             self.reconcile_selection();
         }
+    }
+
+    /// 按配置在窗口显示时重置当前页面与筛选；两个开关互不影响。
+    fn apply_window_show_resets(&mut self, cx: &mut Context<Self>) {
+        // 分栏面板由主视图重新查询时同步，只在主视图上执行一次。
+        if self.is_list_pane {
+            return;
+        }
+        let clipboard = crate::config_runtime::clipboard_config(cx);
+        let reset_tab = clipboard.reset_tab_on_window_show;
+        let clear_filters = clipboard.clear_filters_on_window_show;
+        if !reset_tab && !clear_filters {
+            return;
+        }
+        // 两个开关都把符号分类恢复成默认的“表情”。
+        let mut changed = self.reset_symbol_category_for_window_show();
+        let tab_changed = reset_tab && self.reset_tab_for_window_show(cx);
+        changed |= tab_changed;
+        let filters_changed = clear_filters && self.clear_filters_for_window_show(cx);
+        changed |= filters_changed;
+        if !changed {
+            return;
+        }
+        // 重置结果写回状态文件；开关开启时 persist_state 恒写默认值。
+        self.persist_state(cx);
+        if self.active_tab == TabId::Emoji {
+            // 表情页不显示历史列表，重设分类或筛选都无需重新查询。
+            cx.notify();
+        } else if tab_changed {
+            // 换了页面就是另一份列表，沿用换页行为回到顶部。
+            self.refresh_history(cx);
+        } else if filters_changed {
+            // 只清筛选时保留滚动位置，列表内容变化后偏移仍按原值生效。
+            self.refresh_history_keeping_scroll(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// 把当前页面重置为剪贴板；分栏时退出表情页并回到剪贴板栏。
+    fn reset_tab_for_window_show(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.active_tab == TabId::Clipboard {
+            return false;
+        }
+        self.suppress_tab_bar_hover(TabId::Clipboard.layout_button());
+        self.cancel_split_previews(cx);
+        self.cancel_hover_preview(cx);
+        self.list_smooth_scroll.reset();
+        self.emoji_smooth_scroll.reset();
+        self.symbol_smooth_scroll.reset();
+        self.active_tab = TabId::Clipboard;
+        self.filters.clear_hovered();
+        if let Some(panes) = self.split_panes.clone() {
+            for pane in panes {
+                pane.update(cx, |pane, cx| {
+                    pane.pane_active = pane.active_tab == TabId::Clipboard;
+                    if !pane.pane_active {
+                        pane.cancel_hover_preview(cx);
+                    }
+                    cx.notify();
+                });
+            }
+        }
+        true
+    }
+
+    /// 清空类型筛选、标签筛选、匹配方式和符号分类。
+    fn clear_filters_for_window_show(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = self.filters.clear_all();
+        if !self.selected_tag_ids.is_empty() {
+            self.selected_tag_ids.clear();
+            changed = true;
+        }
+        if self.tags_match_all {
+            self.tags_match_all = false;
+            changed = true;
+        }
+        changed | self.reset_symbol_category_for_window_show()
+    }
+
+    /// 把符号分类重置为默认的“表情”。
+    fn reset_symbol_category_for_window_show(&mut self) -> bool {
+        if self.symbol_category == SymbolCategoryId::Emoji {
+            return false;
+        }
+        if self.is_gallery_active() {
+            self.clear_gallery_resources();
+        }
+        self.emoji_smooth_scroll.reset();
+        self.symbol_smooth_scroll.reset();
+        self.symbol_category = SymbolCategoryId::Emoji;
+        true
     }
 
     pub(crate) fn handle_window_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {

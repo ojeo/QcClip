@@ -34,6 +34,10 @@
 
 标签面板中的“切换页面时清空选择”保存为 `config.json` 的 `clipboard.clearTagsOnTabSwitch`，默认关闭；开启后切换到历史或收藏页面时清空标签选择。
 
+窗口行为中的“显示时重置页面”保存为 `config.json` 的 `clipboard.resetTabOnWindowShow`，默认关闭；开启后每次显示主窗口都回到剪切板页（分栏时回到剪切板栏、离开表情页），并把符号分类重置为表情，同时不再把当前页面与符号分类写入 `state.json`。
+
+窗口行为中的“显示时清空筛选”保存为 `config.json` 的 `clipboard.clearFiltersOnWindowShow`，默认关闭；开启后每次显示主窗口都清空类型筛选、标签选择、标签匹配方式和符号分类，并重新查询列表，但不改变滚动位置。两个开关互相独立。
+
 ## 配置分组
 
 首发配置 schema 版本为 **1**。JSON 字段使用 camelCase，顶层版本字段为 `schemaVersion`。

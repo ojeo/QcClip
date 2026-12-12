@@ -222,8 +222,17 @@ impl MainWindow {
     }
 
     pub fn refresh_history(&mut self, cx: &mut Context<Self>) {
+        self.refresh_history_with_scroll(cx, false);
+    }
+
+    /// 重新查询列表但保留当前滚动位置，供「窗口显示时清空筛选」使用。
+    pub(crate) fn refresh_history_keeping_scroll(&mut self, cx: &mut Context<Self>) {
+        self.refresh_history_with_scroll(cx, true);
+    }
+
+    fn refresh_history_with_scroll(&mut self, cx: &mut Context<Self>, keep_scroll: bool) {
         if self.split_panes.is_some() {
-            self.refresh_split_panes(cx);
+            self.refresh_split_panes_with_scroll(cx, keep_scroll);
             if self.active_tab != TabId::Emoji {
                 cx.notify();
                 return;
@@ -240,7 +249,9 @@ impl MainWindow {
         self.adaptive_item_heights.clear();
         self.adaptive_height_cache_key = None;
         self.invalidate_list_layout_cache();
-        self.list_scroll_handle = VirtualListScrollHandle::new();
+        if !keep_scroll {
+            self.list_scroll_handle = VirtualListScrollHandle::new();
+        }
         self.list_heatmap.replace(Vec::new());
         self.heat_scrollbar = HeatScrollbarState::default();
         self.list_smooth_scroll.reset();
