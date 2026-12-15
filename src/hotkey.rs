@@ -149,6 +149,7 @@ struct QuickPasteTriggerPress {
 struct ActiveHotkey {
     command: HotkeyCommand,
     generation: u64,
+    mods: HotkeyModifiers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +178,12 @@ impl HotkeyRuntime {
             let Some(active) = active else {
                 return;
             };
+
+            // WM_HOTKEY 在这里同步回调，先于 UI 调度补发掩码键，尽量赶在用户松开 Alt 前。
+            #[cfg(target_os = "windows")]
+            if should_mask_menu_key(event.state, active.mods) {
+                crate::platform::input::send_menu_mask_tap();
+            }
 
             if sender
                 .try_send(HotkeyEvent {
@@ -577,7 +584,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.main_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::ToggleMainWindow));
+        self.set_active_command(next, HotkeyCommand::ToggleMainWindow);
         self.status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -622,7 +629,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.settings_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::OpenSettings));
+        self.set_active_command(next, HotkeyCommand::OpenSettings);
         self.settings_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -667,7 +674,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.clipboard_monitor_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::ToggleClipboardMonitor));
+        self.set_active_command(next, HotkeyCommand::ToggleClipboardMonitor);
         self.clipboard_monitor_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -712,7 +719,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.formatted_paste_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::ToggleFormattedPaste));
+        self.set_active_command(next, HotkeyCommand::ToggleFormattedPaste);
         self.formatted_paste_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -757,7 +764,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.upload_latest_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::UploadLatest));
+        self.set_active_command(next, HotkeyCommand::UploadLatest);
         self.upload_latest_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -802,7 +809,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.pull_latest_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::PullLatest));
+        self.set_active_command(next, HotkeyCommand::PullLatest);
         self.pull_latest_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -847,7 +854,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.plain_text_paste_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::PlainTextPaste));
+        self.set_active_command(next, HotkeyCommand::PlainTextPaste);
         self.plain_text_paste_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -892,7 +899,7 @@ impl HotkeyRuntime {
             .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
 
         self.quick_paste_hotkey = Some(next);
-        self.set_active_command(next.id(), Some(HotkeyCommand::QuickPaste));
+        self.set_active_command(next, HotkeyCommand::QuickPaste);
         self.quick_paste_status = RegistrationStatus::Registered;
         Ok(())
     }
@@ -926,7 +933,7 @@ impl HotkeyRuntime {
                 .register(next)
                 .map_err(|error| format!("系统拒绝注册快捷键：{error}"))?;
             current = Some(next);
-            self.set_active_command(next.id(), Some(HotkeyCommand::AddFavorite));
+            self.set_active_command(next, HotkeyCommand::AddFavorite);
             Ok(())
         })();
         self.add_favorite_hotkey = current;
@@ -994,10 +1001,7 @@ impl HotkeyRuntime {
             }
             match self.manager.as_ref().unwrap().register(hotkey) {
                 Ok(()) => {
-                    self.set_active_command(
-                        hotkey.id(),
-                        Some(HotkeyCommand::QuickPasteIndex(index)),
-                    );
+                    self.set_active_command(hotkey, HotkeyCommand::QuickPasteIndex(index));
                     self.quick_paste_index_hotkeys.insert(hotkey.id(), hotkey);
                 }
                 Err(error) => {
@@ -1055,10 +1059,7 @@ impl HotkeyRuntime {
                     });
                     continue;
                 }
-                self.set_active_command(
-                    hotkey.id(),
-                    Some(HotkeyCommand::QuickPasteNavigation(navigation)),
-                );
+                self.set_active_command(hotkey, HotkeyCommand::QuickPasteNavigation(navigation));
             }
             self.quick_paste_navigation_hotkeys.insert(
                 hotkey.id(),
@@ -1153,7 +1154,7 @@ impl HotkeyRuntime {
                     }
                 }
             } else {
-                self.set_active_command(current.id(), Some(HotkeyCommand::Session(id)));
+                self.set_active_command(current, HotkeyCommand::Session(id));
             }
         }
 
@@ -1182,7 +1183,7 @@ impl HotkeyRuntime {
                 Ok(()) => {
                     self.session_hotkeys.insert(id, next);
                     self.failed_session_hotkeys.remove(&id);
-                    self.set_active_command(next.id(), Some(HotkeyCommand::Session(id)));
+                    self.set_active_command(next, HotkeyCommand::Session(id));
                 }
                 Err(error) => {
                     let error = format!("系统拒绝注册快捷键 {}：{error}", next);
@@ -1422,35 +1423,37 @@ impl HotkeyRuntime {
             .unwrap_or(true)
     }
 
-    fn set_active_command(&mut self, id: u32, command: Option<HotkeyCommand>) {
+    fn set_active_command(&mut self, hotkey: HotKey, command: HotkeyCommand) {
+        let id = hotkey.id();
         match self.active_commands.write() {
-            Ok(mut commands) => match command {
-                Some(command) => {
-                    if commands
-                        .get(&id)
-                        .is_some_and(|active| active.command == command)
-                    {
-                        return;
-                    }
-                    self.next_generation = self.next_generation.wrapping_add(1);
-                    commands.insert(
-                        id,
-                        ActiveHotkey {
-                            command,
-                            generation: self.next_generation,
-                        },
-                    );
+            Ok(mut commands) => {
+                if commands
+                    .get(&id)
+                    .is_some_and(|active| active.command == command && active.mods == hotkey.mods)
+                {
+                    return;
                 }
-                None => {
-                    commands.remove(&id);
-                }
-            },
+                self.next_generation = self.next_generation.wrapping_add(1);
+                commands.insert(
+                    id,
+                    ActiveHotkey {
+                        command,
+                        generation: self.next_generation,
+                        mods: hotkey.mods,
+                    },
+                );
+            }
             Err(_) => tracing::error!("更新快捷键分发状态失败：状态锁状态异常"),
         }
     }
 
     fn remove_active_command(&mut self, id: u32) {
-        self.set_active_command(id, None);
+        match self.active_commands.write() {
+            Ok(mut commands) => {
+                commands.remove(&id);
+            }
+            Err(_) => tracing::error!("更新快捷键分发状态失败：状态锁状态异常"),
+        }
         self.pressed_session_hotkeys.remove(&id);
         self.pressed_quick_paste_navigation.remove(&id);
         if self
@@ -2098,6 +2101,13 @@ fn is_hotkey_event_active(event: HotkeyEvent, cx: &App) -> bool {
             .read()
             .is_ok_and(|commands| commands.get(&event.id) == Some(&event.active))
     })
+}
+
+/// RegisterHotKey 只吞掉主按键，单独的 Alt 按下/抬起仍会送到前台窗口。
+/// 在带 Alt 的快捷键按下瞬间发送掩码键，使前台窗口不把随后松开的 Alt 当作菜单激活。
+/// 抬起事件到达时物理 Alt 通常已释放，补发掩码无效，因此只处理 Pressed。
+fn should_mask_menu_key(state: HotKeyState, mods: HotkeyModifiers) -> bool {
+    state == HotKeyState::Pressed && mods.contains(HotkeyModifiers::ALT)
 }
 
 pub(crate) fn quick_paste_index_registration_status(cx: &App) -> RegistrationStatus {
@@ -2990,6 +3000,7 @@ mod tests {
         let active = ActiveHotkey {
             command: HotkeyCommand::QuickPaste,
             generation: 1,
+            mods: HotkeyModifiers::empty(),
         };
         let pressed = HotkeyEvent {
             id: 1,
@@ -3019,6 +3030,48 @@ mod tests {
             .expect("下一次按下仍应可用");
         assert!(runtime.mark_quick_paste_trigger_navigated(pressed, held_press));
         assert!(!runtime.mark_quick_paste_trigger_released(released));
+    }
+
+    #[test]
+    fn alt_menu_mask_applies_only_to_alt_when_pressed() {
+        assert!(should_mask_menu_key(
+            HotKeyState::Pressed,
+            HotkeyModifiers::ALT
+        ));
+        assert!(should_mask_menu_key(
+            HotKeyState::Pressed,
+            HotkeyModifiers::CONTROL | HotkeyModifiers::ALT | HotkeyModifiers::SHIFT
+        ));
+        assert!(!should_mask_menu_key(
+            HotKeyState::Pressed,
+            HotkeyModifiers::CONTROL | HotkeyModifiers::SHIFT
+        ));
+        assert!(!should_mask_menu_key(
+            HotKeyState::Released,
+            HotkeyModifiers::ALT
+        ));
+    }
+
+    #[test]
+    fn active_command_retains_alt_modifier_for_mask_dispatch() {
+        let mut runtime = runtime_for_test(None);
+        let alt_binding = binding_to_hotkey(&ShortcutBinding {
+            alt: true,
+            ..ctrl_binding("c")
+        })
+        .unwrap();
+        let ctrl_binding_hotkey = binding_to_hotkey(&ctrl_binding("c")).unwrap();
+
+        runtime.set_active_command(alt_binding, HotkeyCommand::ToggleMainWindow);
+        let active = runtime.active_command(alt_binding.id()).unwrap();
+        assert!(should_mask_menu_key(HotKeyState::Pressed, active.mods));
+
+        runtime.set_active_command(ctrl_binding_hotkey, HotkeyCommand::ToggleMainWindow);
+        let active = runtime.active_command(ctrl_binding_hotkey.id()).unwrap();
+        assert!(!should_mask_menu_key(HotKeyState::Pressed, active.mods));
+
+        runtime.remove_active_command(alt_binding.id());
+        assert!(runtime.active_command(alt_binding.id()).is_none());
     }
 
     #[test]

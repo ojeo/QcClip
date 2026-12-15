@@ -72,8 +72,9 @@ mod windows_input {
     use raw_input::{Display, Event, Listen, MouseButton, Simulate, SubscriptionHandle};
     use windows::Win32::UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
-            VK_RSHIFT, VK_RWIN,
+            GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+            KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+            VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
         },
         WindowsAndMessaging::GetForegroundWindow,
     };
@@ -86,6 +87,11 @@ mod windows_input {
     static SHORTCUT_SIMULATION_LOCK: Mutex<()> = Mutex::new(());
     const PHYSICAL_KEY_COUNT: usize = raw_input::Key::Unidentified as usize + 1;
     static PHYSICAL_KEY_STATE: OnceLock<Mutex<PhysicalKeySnapshot>> = OnceLock::new();
+    /// 未分配的虚拟键（vkE8）作为 Alt 菜单掩码键，按下/抬起不会输入字符或触发系统功能。
+    const MENU_MASK_VIRTUAL_KEY: u16 = 0xE8;
+    /// 必须与 vendor/raw-input 的 `SIMULATED_KEYBOARD_EXTRA_INFO` 保持一致，
+    /// 使 Raw Input 忽略本程序注入的掩码键，避免污染物理修饰键状态。
+    const SIMULATED_KEYBOARD_EXTRA_INFO: usize = 0x5143_4C50;
 
     /// 运行低级鼠标钩子的专用线程。
     ///
@@ -596,6 +602,58 @@ mod windows_input {
         simulate_shortcut(raw_input::Key::ControlLeft, raw_input::Key::Insert);
     }
 
+    fn menu_mask_input(key_up: bool) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(MENU_MASK_VIRTUAL_KEY),
+                    wScan: 0,
+                    dwFlags: if key_up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        KEYBD_EVENT_FLAGS(0)
+                    },
+                    time: 0,
+                    dwExtraInfo: SIMULATED_KEYBOARD_EXTRA_INFO,
+                },
+            },
+        }
+    }
+
+    fn menu_mask_batch(mask_down: bool, mask_up: bool) -> Vec<INPUT> {
+        let mut inputs = Vec::with_capacity(2);
+        if mask_down {
+            inputs.push(menu_mask_input(false));
+        }
+        if mask_up {
+            inputs.push(menu_mask_input(true));
+        }
+        inputs
+    }
+
+    fn send_menu_mask_inputs(inputs: &[INPUT]) {
+        // SAFETY: inputs 为连续的 INPUT 数组，cbsize 与结构体大小一致；
+        // 掩码键仅注入本线程所在桌面，不依赖任何窗口状态。
+        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent != inputs.len() as u32 {
+            tracing::warn!(sent, expected = inputs.len(), "发送 Alt 菜单掩码键失败");
+        }
+    }
+
+    /// Alt 快捷键按下时轻按一次掩码键，使前台窗口不把随后单独松开 Alt 解释为菜单激活。
+    pub(crate) fn send_menu_mask_tap() {
+        send_menu_mask_inputs(&menu_mask_batch(true, true));
+    }
+
+    fn send_menu_mask_down() {
+        send_menu_mask_inputs(&menu_mask_batch(true, false));
+    }
+
+    fn send_menu_mask_up() {
+        send_menu_mask_inputs(&menu_mask_batch(false, true));
+    }
+
     /// 模拟“单个修饰键 + 主按键”组合，`modifier` 只能是 Ctrl 或 Shift。
     fn simulate_shortcut(modifier: raw_input::Key, key: raw_input::Key) {
         let _shortcut_guard = match SHORTCUT_SIMULATION_LOCK.lock() {
@@ -684,6 +742,8 @@ mod windows_input {
                         raw_input::Key::AltLeft | raw_input::Key::AltRight
                     )
                 {
+                    // 释放物理 Alt 前先按一次掩码键，防止前台程序弹出/聚焦菜单栏。
+                    send_menu_mask_tap();
                     Simulate::keyboard(modifier.key, false);
                 }
             }
@@ -701,7 +761,19 @@ mod windows_input {
                     modifier.release_generation,
                     physical_state.releases[modifier.key as usize],
                 ) {
-                    Simulate::keyboard(modifier.key, true);
+                    if matches!(
+                        modifier.key,
+                        raw_input::Key::AltLeft | raw_input::Key::AltRight
+                    ) {
+                        // 与 AutoHotkey 一致：掩码按下 → 重新按下 Alt → 掩码抬起。
+                        // 这样用户随后松开物理 Alt 时，这次 Alt 按下已被掩码键“抵消”，
+                        // 不会被前台程序当作一次独立的 Alt 抬起而聚焦菜单栏。
+                        send_menu_mask_down();
+                        Simulate::keyboard(modifier.key, true);
+                        send_menu_mask_up();
+                    } else {
+                        Simulate::keyboard(modifier.key, true);
+                    }
                 }
             }
         }
@@ -870,6 +942,35 @@ mod windows_input {
         }
 
         #[test]
+        fn menu_mask_inputs_use_unassigned_key_and_simulated_marker() {
+            let down = menu_mask_input(false);
+            let up = menu_mask_input(true);
+            for (input, key_up) in [(&down, false), (&up, true)] {
+                assert_eq!(input.r#type, INPUT_KEYBOARD);
+                // SAFETY: 上面已确认 r#type 为键盘输入，联合体的 ki 字段有效。
+                let keyboard = unsafe { input.Anonymous.ki };
+                assert_eq!(keyboard.wVk.0, 0xE8);
+                assert_eq!(keyboard.wScan, 0);
+                assert_eq!(
+                    keyboard.dwFlags.0,
+                    if key_up { KEYEVENTF_KEYUP.0 } else { 0 }
+                );
+                assert_eq!(keyboard.dwExtraInfo, SIMULATED_KEYBOARD_EXTRA_INFO);
+                assert_eq!(keyboard.time, 0);
+            }
+            let batch = menu_mask_batch(true, true);
+            assert_eq!(batch.len(), 2);
+            // SAFETY: menu_mask_batch 只构造键盘输入。
+            let flags: Vec<u32> = batch
+                .iter()
+                .map(|input| unsafe { input.Anonymous.ki.dwFlags.0 })
+                .collect();
+            assert_eq!(flags, vec![0, KEYEVENTF_KEYUP.0]);
+            assert!(menu_mask_batch(false, false).is_empty());
+            assert_eq!(SIMULATED_KEYBOARD_EXTRA_INFO, 0x5143_4C50);
+        }
+
+        #[test]
         fn normal_hidden_mouse_moves_keep_sequence_without_reading_position_or_sending_events() {
             let state = Arc::new(Mutex::new(InputState::new()));
             let position = gpui::Point {
@@ -1010,7 +1111,8 @@ pub(crate) use windows_input::{
 
 #[cfg(target_os = "windows")]
 pub(crate) use windows_input::{
-    clear_trigger_key, modifier_is_physically_pressed, set_pointer_change_notifier,
-    set_trigger_key_code, simulate_ctrl_insert, simulate_ctrl_v, simulate_shift_insert,
-    trigger_key_is_physically_pressed, trigger_shortcut_is_physically_pressed,
+    clear_trigger_key, modifier_is_physically_pressed, send_menu_mask_tap,
+    set_pointer_change_notifier, set_trigger_key_code, simulate_ctrl_insert, simulate_ctrl_v,
+    simulate_shift_insert, trigger_key_is_physically_pressed,
+    trigger_shortcut_is_physically_pressed,
 };
