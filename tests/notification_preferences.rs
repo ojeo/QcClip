@@ -1,7 +1,11 @@
 #![allow(dead_code, unused_imports)]
 
+extern crate gpui_kit as gpui;
+
 #[path = "../src/config/mod.rs"]
 mod config;
+#[path = "../src/i18n.rs"]
+mod i18n;
 
 use config::{AppConfig, NotificationConfig, NotificationKind, NotificationPosition};
 
