@@ -749,6 +749,13 @@ fn read_clipboard(object: &Map<String, Value>, warnings: &mut Vec<String>) -> Cl
             default.auto_clear_search,
             warnings,
         ),
+        restore_clipboard_on_show: read_field(
+            object,
+            "restoreClipboardOnShow",
+            "clipboard.restoreClipboardOnShow",
+            default.restore_clipboard_on_show,
+            warnings,
+        ),
         confirm_favorite_removal: read_field(
             object,
             "confirmFavoriteRemoval",
@@ -2086,6 +2093,20 @@ mod tests {
         let saved = serde_json::to_value(&loaded.config).expect("无法保存拆分的悬停切换设置");
         assert_eq!(saved["clipboard"]["pageHoverSwitch"], true);
         assert_eq!(saved["clipboard"]["filterHoverSwitch"], true);
+    }
+
+    #[test]
+    fn restore_clipboard_on_show_is_opt_in_and_round_trips() {
+        let legacy = from_str(r#"{"clipboard":{"autoClearSearch":true}}"#).unwrap();
+        assert!(!legacy.config.clipboard.restore_clipboard_on_show);
+        assert!(legacy.config.clipboard.auto_clear_search);
+        let mut config = legacy.config;
+        config.clipboard.restore_clipboard_on_show = true;
+        let saved = serde_json::to_string(&config).unwrap();
+        let reloaded = from_str(&saved).unwrap();
+        assert!(reloaded.config.clipboard.restore_clipboard_on_show);
+        assert!(reloaded.config.clipboard.auto_clear_search);
+        assert!(!reloaded.config.clipboard.auto_scroll_to_top);
     }
 
     #[test]

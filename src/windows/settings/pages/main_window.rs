@@ -434,6 +434,24 @@ impl SettingsWindowView {
                     );
                 }
             });
+        let restore_clipboard_on_show_switch = Switch::new("settings-clipboard-restore-on-show")
+            .large()
+            .checked(clipboard.restore_clipboard_on_show)
+            .accessibility_label(
+                translator.translate("settings.clipboard.restore_clipboard_on_show"),
+            )
+            .on_click({
+                let view = view.clone();
+                let save_error = save_error.clone();
+                move |checked, _, cx| {
+                    persist_clipboard_change(
+                        view.clone(),
+                        move |clipboard| clipboard.restore_clipboard_on_show = *checked,
+                        save_error.clone(),
+                        cx,
+                    );
+                }
+            });
         let confirm_favorite_removal_switch =
             Switch::new("settings-clipboard-confirm-favorite-removal")
                 .large()
@@ -561,6 +579,18 @@ impl SettingsWindowView {
                             .into(),
                     ),
                     auto_clear_search_switch,
+                ),
+            )
+            .child(
+                self.setting_row(
+                    theme,
+                    translator.translate("settings.clipboard.restore_clipboard_on_show"),
+                    Some(
+                        translator
+                            .translate("settings.clipboard.restore_clipboard_on_show_description")
+                            .into(),
+                    ),
+                    restore_clipboard_on_show_switch,
                 ),
             );
         let actions = settings_group(theme)
@@ -1072,6 +1102,7 @@ fn reset_main_window_fields(clipboard: &mut ClipboardConfig) {
     clipboard.auto_scroll_to_top = default.auto_scroll_to_top;
     clipboard.auto_focus_search = default.auto_focus_search;
     clipboard.auto_clear_search = default.auto_clear_search;
+    clipboard.restore_clipboard_on_show = default.restore_clipboard_on_show;
     clipboard.mouse_left_behavior = default.mouse_left_behavior;
     clipboard.mouse_middle_behavior = default.mouse_middle_behavior;
     clipboard.page_hover_switch = default.page_hover_switch;

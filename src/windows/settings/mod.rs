@@ -560,6 +560,12 @@ fn search_target_specs() -> &'static [SearchTargetSpec] {
         },
         SearchTargetSpec {
             page: MainWindow,
+            title_key: "settings.clipboard.restore_clipboard_on_show",
+            description_key: Some("settings.clipboard.restore_clipboard_on_show_description"),
+            ratio: 0.43,
+        },
+        SearchTargetSpec {
+            page: MainWindow,
             title_key: "settings.clipboard.mouse_left_behavior",
             description_key: Some("settings.clipboard.mouse_left_behavior_description"),
             ratio: 0.46,

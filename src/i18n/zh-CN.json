@@ -1017,6 +1017,8 @@
   "settings.clipboard.auto_focus_search_description": "窗口显示后自动聚焦到搜索框。",
   "settings.clipboard.auto_clear_search": "自动清空搜索框",
   "settings.clipboard.auto_clear_search_description": "窗口显示后自动清空搜索框。",
+  "settings.clipboard.restore_clipboard_on_show": "唤出时恢复剪贴板历史",
+  "settings.clipboard.restore_clipboard_on_show_description": "主动唤出主窗口时切回剪贴板，清除搜索和筛选，回到顶部并选中第一条记录。指定页面直达和贴边悬停展开时不生效。",
   "settings.clipboard.confirm_favorite_removal": "取消收藏前确认",
   "settings.clipboard.confirm_favorite_removal_description": "取消单个或多个收藏前显示确认弹窗。",
   "settings.clipboard.window_position": "窗口显示位置",

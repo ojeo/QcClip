@@ -1017,6 +1017,8 @@
   "settings.clipboard.auto_focus_search_description": "Focus the search box when the window is shown.",
   "settings.clipboard.auto_clear_search": "Clear search automatically",
   "settings.clipboard.auto_clear_search_description": "Clear the search box when the window is shown.",
+  "settings.clipboard.restore_clipboard_on_show": "Restore clipboard history on open",
+  "settings.clipboard.restore_clipboard_on_show_description": "When you open the main window, switch to Clipboard, clear the search and filters, scroll to the top, and select the first item. Opening a specific page or hovering at the screen edge skips this reset.",
   "settings.clipboard.confirm_favorite_removal": "Confirm before removing favorites",
   "settings.clipboard.confirm_favorite_removal_description": "Show a confirmation dialog before removing one or more favorites.",
   "settings.clipboard.window_position": "Window display position",

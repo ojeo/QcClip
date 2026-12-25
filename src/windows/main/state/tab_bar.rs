@@ -29,7 +29,12 @@ impl MainWindow {
         let hovered = window.is_window_hovered()
             && !cx.has_active_drag()
             && clipboard.hover_switch_enabled(button)
-            && hitbox.is_some_and(|hitbox| hitbox.is_hovered(window));
+            && hitbox.is_some_and(|hitbox| hitbox.is_hovered(window))
+            && !(clipboard.restore_clipboard_on_show
+                && keyboard_hover_is_suppressed(
+                    self.keyboard_selection_mouse_move_sequence,
+                    crate::platform::input::pointer_snapshot().map(|p| p.mouse_move_sequence),
+                ));
         if !hovered {
             if self.tab_bar_hover.leave(button) {
                 self.tab_bar_hover_task = None;

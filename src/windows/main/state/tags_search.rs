@@ -640,6 +640,57 @@ impl MainWindow {
         }
     }
 
+    pub(crate) fn restore_clipboard_history(&mut self, cx: &mut Context<Self>) {
+        let filtered = !self.search_query.is_empty()
+            || self.search_debounce_task.is_some()
+            || !self.selected_tag_ids.is_empty()
+            || self.filters.active_filters().next().is_some();
+        self.cancel_tab_bar_hover();
+        self.filters.clear();
+        self.selected_tag_ids.clear();
+        self.tags_panel_open = false;
+        self.search_debounce_task = None;
+        // 标签输入框可能属于外置窗口。下次渲染时从空查询重建输入框，
+        // 避免触发 Change 再次安排延迟搜索。
+        if !self.tags_search_query.is_empty() {
+            self.tags_search_query.clear();
+            self.tags_search_input = None;
+            self._tags_search_input_subscription = None;
+        }
+        if !self.search_query.is_empty() {
+            self.search_query.clear();
+            self.search_input = None;
+            self._search_input_subscription = None;
+        }
+        self.search_expanded = false;
+
+        // 单栏切页会自行刷新。双栏仅在共享查询变化时重新加载，保留分栏比例。
+        let switching_single = self.split_panes.is_none() && self.active_tab != TabId::Clipboard;
+        self.finish_split_resize(cx);
+        self.select_tab(TabId::Clipboard, cx);
+        if filtered && !switching_single {
+            self.refresh_history(cx);
+        }
+        let sequence = crate::platform::input::pointer_snapshot().map(|p| p.mouse_move_sequence);
+        self.keyboard_selection_mouse_move_sequence = sequence;
+        if let Some(panes) = self.split_panes.clone() {
+            for pane in panes {
+                pane.update(cx, |pane, cx| {
+                    if pane.active_tab == TabId::Clipboard {
+                        pane.reset_list_to_top();
+                    } else if !pane.multi_selected_item_ids.is_empty() {
+                        pane.clear_multi_selection();
+                    }
+                    pane.keyboard_selection_mouse_move_sequence = sequence;
+                    cx.notify();
+                });
+            }
+        } else {
+            self.reset_list_to_top();
+        }
+        cx.notify();
+    }
+
     pub(crate) fn prepare_window_shown(&mut self, cx: &mut Context<Self>) {
         if let Some(panes) = self.split_panes.clone() {
             for pane in panes {
@@ -651,16 +702,21 @@ impl MainWindow {
         }
         let clipboard = crate::config_runtime::clipboard_config(cx);
         if clipboard.auto_scroll_to_top && self.active_tab != TabId::Emoji {
-            // 显示动画首帧时窗口仍是折叠高度，延迟的 scroll_to_item 会按过小的视口对齐首项底部，
-            // 动画结束后再回到顶部时产生可见滚动；直接设置偏移不依赖视口尺寸。
-            self.list_scroll_handle
-                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-            self.list_smooth_scroll.reset();
-            self.selected_item_id = self.list_order_ids.first().copied();
-            self.multi_selected_item_ids.clear();
-            self.multi_selection_anchor = None;
-            self.reconcile_selection();
+            self.reset_list_to_top();
         }
+    }
+
+    fn reset_list_to_top(&mut self) {
+        // 显示动画首帧时窗口仍是折叠高度，延迟的 scroll_to_item 会按过小的视口对齐首项底部，
+        // 动画结束后再回到顶部时产生可见滚动；直接设置偏移不依赖视口尺寸。
+        self.list_scroll_handle
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        self.list_smooth_scroll.reset();
+        self.pending_selection_index = None;
+        self.selected_item_id = self.list_order_ids.first().copied();
+        self.multi_selected_item_ids.clear();
+        self.multi_selection_anchor = None;
+        self.reconcile_selection();
     }
 
     pub(crate) fn handle_window_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {

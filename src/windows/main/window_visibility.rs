@@ -40,6 +40,7 @@ pub(crate) enum OutsideClickAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VisibilitySource {
     ExplicitToggle,
+    DirectPage,
     Implicit,
 }
 
@@ -825,7 +826,7 @@ pub(crate) fn set_visibility(
         return Ok(());
     }
     if visible {
-        MainWindowService::prepare_window_shown(cx);
+        MainWindowService::prepare_window_shown(source, cx);
     }
     if !visible {
         super::tags_window::hide(cx);

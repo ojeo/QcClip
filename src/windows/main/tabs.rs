@@ -179,6 +179,11 @@ pub struct FilterSelection {
 }
 
 impl FilterSelection {
+    pub fn clear(&mut self) {
+        self.selected.clear();
+        self.clear_hovered();
+    }
+
     pub fn is_selected(&self, filter: FilterId) -> bool {
         self.selected.contains(&filter)
     }

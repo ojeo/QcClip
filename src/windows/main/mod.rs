@@ -154,12 +154,21 @@ impl MainWindowService {
         }
     }
 
-    pub(crate) fn prepare_window_shown(cx: &mut App) {
+    pub(crate) fn prepare_window_shown(source: window_visibility::VisibilitySource, cx: &mut App) {
         let main_view = cx
             .try_global::<Self>()
             .and_then(|service| service.main_view.clone());
         if let Some(main_view) = main_view {
-            let _ = main_view.update(cx, |view, cx| view.prepare_window_shown(cx));
+            main_view.update(cx, |view, cx| {
+                // 仅在主动唤出的首帧前恢复，动画结束时不再覆盖用户刚做的操作。
+                if source == window_visibility::VisibilitySource::ExplicitToggle
+                    && config_runtime::clipboard_config(cx).restore_clipboard_on_show
+                {
+                    view.restore_clipboard_history(cx);
+                } else {
+                    view.prepare_window_shown(cx);
+                }
+            });
         }
     }
 
@@ -675,9 +684,11 @@ impl MainWindowService {
 }
 
 pub fn show_main_window(cx: &mut App) {
-    if let Err(error) =
-        window_visibility::set_visibility(true, window_visibility::VisibilitySource::Implicit, cx)
-    {
+    if let Err(error) = window_visibility::set_visibility(
+        true,
+        window_visibility::VisibilitySource::ExplicitToggle,
+        cx,
+    ) {
         tracing::error!("显示主窗口失败：{error}");
     }
 }
@@ -741,11 +752,9 @@ pub(crate) fn show_main_window_page(page: MainWindowPage, cx: &mut App) {
             main.select_symbol_category(category, cx);
         }
     });
-    if let Err(error) = window_visibility::set_visibility(
-        true,
-        window_visibility::VisibilitySource::ExplicitToggle,
-        cx,
-    ) {
+    if let Err(error) =
+        window_visibility::set_visibility(true, window_visibility::VisibilitySource::DirectPage, cx)
+    {
         tracing::error!("显示主窗口失败：{error}");
     }
 }
