@@ -1093,6 +1093,14 @@ fn default_search_engines() -> Vec<SearchEngine> {
     ]
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TagsBarLayout {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
@@ -1123,6 +1131,9 @@ pub struct ClipboardConfig {
     pub clear_tags_on_tab_switch: bool,
     pub tags_multi_select: bool,
     pub tags_panel_external: bool,
+    pub tags_bar_pinned: bool,
+    pub tags_bar_layout: TagsBarLayout,
+    pub tags_bar_show_text: bool,
     pub confirm_favorite_removal: bool,
     pub window_position: ClipboardWindowPosition,
     pub list_layout: ClipboardListLayout,
@@ -1466,6 +1477,9 @@ impl Default for ClipboardConfig {
             clear_tags_on_tab_switch: false,
             tags_multi_select: true,
             tags_panel_external: true,
+            tags_bar_pinned: false,
+            tags_bar_layout: TagsBarLayout::Horizontal,
+            tags_bar_show_text: true,
             confirm_favorite_removal: true,
             window_position: ClipboardWindowPosition::default(),
             list_layout: ClipboardListLayout::default(),

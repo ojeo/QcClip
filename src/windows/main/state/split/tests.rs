@@ -7,6 +7,7 @@ use gpui::BorrowAppContext as _;
 
 mod pinned_drag;
 mod restore_on_show;
+mod tags_bar;
 
 struct Fixture {
     directory: tempfile::TempDir,

@@ -435,6 +435,13 @@ impl MainWindow {
 
         let removed_ids: HashSet<i64> = tag_ids.iter().copied().collect();
         self.tags_query_generation = self.tags_query_generation.wrapping_add(1);
+        let mut pins = self.pinned_tag_uuids.clone();
+        for tag in self.tags.iter().filter(|tag| removed_ids.contains(&tag.id)) {
+            pins.remove(&tag.uuid);
+        }
+        if pins != self.pinned_tag_uuids {
+            self.save_tag_pins(pins, cx);
+        }
         self.tags.retain(|tag| !removed_ids.contains(&tag.id));
         let selection_changed = self
             .selected_tag_ids
@@ -649,6 +656,8 @@ impl MainWindow {
         self.filters.clear();
         self.selected_tag_ids.clear();
         self.tags_panel_open = false;
+        self.tags_bar_expanded = false;
+        self.tags_bar_reveal = None;
         self.search_debounce_task = None;
         // 标签输入框可能属于外置窗口。下次渲染时从空查询重建输入框，
         // 避免触发 Change 再次安排延迟搜索。
@@ -943,6 +952,7 @@ impl MainWindow {
             return;
         }
         self.selected_tag_ids.clear();
+        self.tags_bar_reveal = None;
         self.refresh_history(cx);
     }
 

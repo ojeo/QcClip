@@ -125,6 +125,8 @@ pub(crate) struct PersistedMainWindowState {
     pub(crate) edge_panel_sizes: [f32; 4],
     /// 侧边标签面板的宽度，使用未经过界面缩放的逻辑像素。
     pub(crate) tags_panel_width: f32,
+    pub(crate) tags_bar_width: f32,
+    pub(crate) pinned_tag_uuids: std::collections::BTreeSet<String>,
     /// 当前保存的贴边状态；为空表示上次退出时没有贴边。
     pub(crate) edge: Option<PersistedEdgePosition>,
     pub(crate) gallery_sort: PersistedGallerySort,
@@ -279,6 +281,8 @@ impl Default for PersistedMainWindowState {
             edge_split_ratios: [[Self::DEFAULT_SPLIT_RATIO; 2]; 2],
             edge_panel_sizes: [360.0, 360.0, 260.0, 260.0],
             tags_panel_width: Self::DEFAULT_TAGS_PANEL_WIDTH,
+            tags_bar_width: 110.0,
+            pinned_tag_uuids: Default::default(),
             edge: None,
             gallery_sort: PersistedGallerySort::default(),
             quick_paste_tab: PersistedQuickPasteTab::default(),
@@ -800,6 +804,8 @@ mod tests {
                 edge_split_ratios: [[0.3, 0.7], [0.65, 0.35]],
                 edge_panel_sizes: [420.0, 480.0, 280.0, 320.0],
                 tags_panel_width: 240.0,
+                tags_bar_width: 135.0,
+                pinned_tag_uuids: ["tag-1".to_string()].into(),
                 edge: None,
                 gallery_sort: PersistedGallerySort::default(),
                 quick_paste_tab: Default::default(),

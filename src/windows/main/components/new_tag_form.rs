@@ -8,7 +8,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _};
 use crate::{
     domain::clipboard::Tag,
     i18n::{self, Locale, Translator},
-    services::database::{TagCreateError, TagRepository},
+    services::database::{TagCreateError, TagRepository, TagUpdateError},
     windows::dialog::{
         dialog_body, dialog_button, dialog_footer, dialog_header, dialog_primary_button,
     },
@@ -46,6 +46,21 @@ impl From<TagCreateError> for TagFormError {
     }
 }
 
+impl From<TagUpdateError> for TagFormError {
+    fn from(error: TagUpdateError) -> Self {
+        match error {
+            TagUpdateError::EmptyName => Self::EmptyName,
+            TagUpdateError::NameTooLong => Self::NameTooLong,
+            TagUpdateError::DuplicateName(name) => Self::DuplicateName(name),
+            TagUpdateError::InvalidColor => Self::InvalidColor,
+            other => {
+                tracing::error!(%other, "修改标签失败");
+                Self::Other
+            }
+        }
+    }
+}
+
 impl TagFormError {
     fn message(&self, translator: &Translator) -> String {
         match self {
@@ -62,6 +77,7 @@ impl TagFormError {
 }
 
 pub struct NewTagForm {
+    editing_id: Option<i64>,
     name_input: gpui::Entity<InputState>,
     selected_color: Option<usize>,
     custom_color: u32,
@@ -77,20 +93,13 @@ impl NewTagForm {
         window: &mut Window,
         cx: &mut Context<Self>,
         tag_repository: TagRepository,
-        on_saved: impl FnOnce(Tag, &mut App) + 'static,
-    ) -> Self {
-        Self::with_tag(window, cx, tag_repository, on_saved)
-    }
-
-    fn with_tag(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        tag_repository: TagRepository,
+        tag: Option<Tag>,
         on_saved: impl FnOnce(Tag, &mut App) + 'static,
     ) -> Self {
         let translator = i18n::translator(cx);
         let name_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .default_value(tag.as_ref().map(|t| t.name.clone()).unwrap_or_default())
                 .placeholder(translator.translate("main.form.tag.name_placeholder"))
         });
         let name_input_for_focus = name_input.clone();
@@ -99,8 +108,12 @@ impl NewTagForm {
         });
         Self {
             name_input,
-            selected_color: Some(0),
-            custom_color: 0x1677ff,
+            editing_id: tag.as_ref().map(|t| t.id),
+            selected_color: tag.is_none().then_some(0),
+            custom_color: tag
+                .as_ref()
+                .and_then(|t| u32::from_str_radix(t.color.trim_start_matches('#'), 16).ok())
+                .unwrap_or(0x1677ff),
             input_locale: translator.locale().clone(),
             tag_repository,
             on_saved: Some(Box::new(on_saved)),
@@ -202,8 +215,15 @@ impl NewTagForm {
         self.is_submitting = true;
         self.submit_error = None;
         cx.notify();
+        let editing_id = self.editing_id;
         let task = cx.background_spawn(async move {
-            repository.create(&name, &color).map_err(TagFormError::from)
+            if let Some(id) = editing_id {
+                repository
+                    .update(id, &name, &color)
+                    .map_err(TagFormError::from)
+            } else {
+                repository.create(&name, &color).map_err(TagFormError::from)
+            }
         });
         cx.spawn_in(window, async move |this, cx| match task.await {
             Ok(tag) => {
@@ -264,7 +284,11 @@ impl Render for NewTagForm {
             .text_color(theme.foreground)
             .track_focus(&focus_handle)
             .child(dialog_header(
-                translator.translate("main.form.tag.new"),
+                translator.translate(if self.editing_id.is_some() {
+                    "main.tags.edit"
+                } else {
+                    "main.form.tag.new"
+                }),
                 theme,
             ))
             .child(dialog_body(

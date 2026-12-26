@@ -16,7 +16,7 @@ use crate::ui::{SingleSelectOption, hover_icon, icon, single_select};
 use crate::{
     config::{
         ClipboardConfig, ClipboardListLayout, ClipboardMouseBehavior, ClipboardWindowPosition,
-        SearchEngine,
+        SearchEngine, TagsBarLayout,
     },
     config_runtime, i18n,
     windows::menu::{DropdownItem, DropdownItemId},
@@ -211,6 +211,54 @@ impl SettingsWindowView {
                 }
             },
             cx,
+        );
+        let tag_switch =
+            |id: &'static str, label: &str, value: bool, set: fn(&mut ClipboardConfig, bool)| {
+                let view = view.clone();
+                let save_error = save_error.clone();
+                Switch::new(id)
+                    .large()
+                    .checked(value)
+                    .accessibility_label(translator.translate(label))
+                    .on_click(move |checked, _, cx| {
+                        persist_clipboard_change(
+                            view.clone(),
+                            move |clipboard| set(clipboard, *checked),
+                            save_error.clone(),
+                            cx,
+                        );
+                    })
+            };
+        let tags_layout_selector = single_select(
+            "settings-tags-bar-layout",
+            [
+                SingleSelectOption::new(
+                    TagsBarLayout::Horizontal,
+                    translator.translate("settings.clipboard.tags_bar.horizontal"),
+                ),
+                SingleSelectOption::new(
+                    TagsBarLayout::Vertical,
+                    translator.translate("settings.clipboard.tags_bar.vertical"),
+                ),
+            ],
+            clipboard.tags_bar_layout,
+            {
+                let view = view.clone();
+                let save_error = save_error.clone();
+                move |layout, cx| {
+                    persist_clipboard_change(
+                        view.clone(),
+                        move |clipboard| clipboard.tags_bar_layout = layout,
+                        save_error.clone(),
+                        cx,
+                    );
+                }
+            },
+            theme,
+            config_runtime::animation_enabled(
+                cx,
+                crate::config::AnimationKind::SingleSelectIndicator,
+            ),
         );
         let tags_panel_selector = single_select(
             "settings-tags-panel-mode",
@@ -500,15 +548,60 @@ impl SettingsWindowView {
             .child(
                 self.setting_row(
                     theme,
-                    translator.translate("settings.clipboard.tags_panel"),
+                    translator.translate("settings.clipboard.tags_bar.pinned"),
                     Some(
                         translator
-                            .translate("settings.clipboard.tags_panel.description")
+                            .translate("settings.clipboard.tags_bar.description")
                             .into(),
                     ),
-                    tags_panel_selector,
+                    tag_switch(
+                        "settings-tags-bar-pinned",
+                        "settings.clipboard.tags_bar.pinned",
+                        clipboard.tags_bar_pinned,
+                        |c, v| c.tags_bar_pinned = v,
+                    ),
                 ),
             )
+            .when(clipboard.tags_bar_pinned, |group| {
+                group
+                    .child(self.setting_row(
+                        theme,
+                        translator.translate("settings.clipboard.tags_bar.layout"),
+                        None,
+                        tags_layout_selector,
+                    ))
+                    .child(
+                        self.setting_row(
+                            theme,
+                            translator.translate("settings.clipboard.tags_bar.show_text"),
+                            Some(
+                                translator
+                                    .translate("settings.clipboard.tags_bar.text_description")
+                                    .into(),
+                            ),
+                            tag_switch(
+                                "settings-tags-bar-text",
+                                "settings.clipboard.tags_bar.show_text",
+                                clipboard.tags_bar_show_text,
+                                |c, v| c.tags_bar_show_text = v,
+                            ),
+                        ),
+                    )
+            })
+            .when(!clipboard.tags_bar_pinned, |group| {
+                group.child(
+                    self.setting_row(
+                        theme,
+                        translator.translate("settings.clipboard.tags_panel"),
+                        Some(
+                            translator
+                                .translate("settings.clipboard.tags_panel.description")
+                                .into(),
+                        ),
+                        tags_panel_selector,
+                    ),
+                )
+            })
             .child(
                 self.setting_row(
                     theme,
@@ -1094,6 +1187,9 @@ fn reset_main_window_fields(clipboard: &mut ClipboardConfig) {
     let default = ClipboardConfig::default();
     clipboard.window_position = default.window_position;
     clipboard.tags_panel_external = default.tags_panel_external;
+    clipboard.tags_bar_pinned = default.tags_bar_pinned;
+    clipboard.tags_bar_layout = default.tags_bar_layout;
+    clipboard.tags_bar_show_text = default.tags_bar_show_text;
     clipboard.list_layout = default.list_layout;
     clipboard.edge_list_layouts = default.edge_list_layouts;
     clipboard.titlebar_double_click_hide = default.titlebar_double_click_hide;

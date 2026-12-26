@@ -241,7 +241,8 @@ fn sync(cx: &mut App) -> Result<(), String> {
         return Ok(());
     };
     let main_state = main.read(cx);
-    let visible = clipboard.tags_panel_external
+    let visible = !clipboard.tags_bar_pinned
+        && clipboard.tags_panel_external
         && main_state.tags_panel_open
         && main_state.active_tab != super::tabs::TabId::Emoji
         && service.window_state.is_logically_visible()
@@ -523,7 +524,10 @@ struct TagsWindow {
 impl Render for TagsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(cx.theme().font_size);
-        if !config_runtime::clipboard_config(cx).tags_panel_external || service_window(cx).is_none()
+        let clipboard = config_runtime::clipboard_config(cx);
+        if clipboard.tags_bar_pinned
+            || !clipboard.tags_panel_external
+            || service_window(cx).is_none()
         {
             return div().into_any_element();
         }

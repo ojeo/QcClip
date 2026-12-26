@@ -26,6 +26,9 @@ use crate::{
     windows::main::state::{MainWindow, TagDropTarget, TagReorderAnimation},
 };
 
+mod bar;
+pub(crate) use bar::render_bar;
+
 const TAG_REORDER_ANIMATION_DURATION: Duration = Duration::from_millis(260);
 const TAG_DRAG_PREVIEW_BACKGROUND_OPACITY: f32 = 0.8;
 
@@ -42,7 +45,11 @@ impl MainWindow {
             return;
         }
         let mut state = crate::state_runtime::state(cx);
-        state.main_window.tags_panel_width = self.tags_panel_width;
+        if self.tags_bar_mode.is_some() {
+            state.main_window.tags_bar_width = self.tags_bar_width;
+        } else {
+            state.main_window.tags_panel_width = self.tags_panel_width;
+        }
         if let Err(error) = crate::state_runtime::set_state(state, cx) {
             tracing::error!("保存标签面板宽度失败：{error}");
         }
@@ -54,6 +61,7 @@ impl MainWindow {
 pub(crate) struct TagDrag {
     pub(crate) tag_id: i64,
     tag: Tag,
+    pinned: bool,
     selected: bool,
     preview_size: Rc<Cell<Option<Size<Pixels>>>>,
 }
@@ -220,7 +228,7 @@ fn action_button(
         button = button.on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
-                open_tag_form(this.tag_repository.clone(), cx.entity(), window, cx);
+                open_tag_form(this.tag_repository.clone(), cx.entity(), None, window, cx);
             }),
         );
     } else if name == "bookmark-cog" {
@@ -257,8 +265,9 @@ fn action_button(
 fn open_tag_form(
     repository: TagRepository,
     main_window: Entity<MainWindow>,
+    tag: Option<Tag>,
     window: &mut Window,
-    cx: &mut Context<MainWindow>,
+    cx: &mut App,
 ) {
     let result = crate::windows::dialog::open_adaptive_window(
         Some(window),
@@ -269,7 +278,7 @@ fn open_tag_form(
             let on_saved = move |tag: Tag, cx: &mut App| {
                 main_window.update(cx, |this, cx| this.save_tag(tag, cx));
             };
-            cx.new(|cx| super::new_tag_form::NewTagForm::new(window, cx, repository, on_saved))
+            cx.new(|cx| super::new_tag_form::NewTagForm::new(window, cx, repository, tag, on_saved))
         },
     );
     if let Err(error) = result {
@@ -318,11 +327,17 @@ fn truncate_tag_name(tag_name: &str, max_width: Pixels, window: &Window) -> Shar
         .0
 }
 
+#[derive(Clone, Copy)]
+enum ChipStyle {
+    Panel(Option<bool>),
+    Bar { text: bool, pinned: bool },
+}
+
 fn tag_chip(
     tag: &Tag,
     selected: bool,
     dragging: bool,
-    external: Option<bool>,
+    style: ChipStyle,
     max_text_width: Pixels,
     window: &Window,
     cx: &Context<MainWindow>,
@@ -330,14 +345,23 @@ fn tag_chip(
     let theme = cx.theme().colors;
     let tag_id = tag.id;
 
-    let display_name = truncate_tag_name(&tag.name, max_text_width, window);
+    let external = match style {
+        ChipStyle::Panel(external) => external,
+        ChipStyle::Bar { .. } => Some(true),
+    };
+    let color_only = matches!(style, ChipStyle::Bar { text: false, .. });
+    let display_name = if color_only {
+        SharedString::default()
+    } else {
+        truncate_tag_name(&tag.name, max_text_width, window)
+    };
     let color = parse_tag_color(&tag.color, theme.blue);
     let foreground = if selected {
         theme.primary
     } else {
         theme.foreground
     };
-    let truncated = display_name.as_ref() != tag.name;
+    let truncated = color_only || display_name.as_ref() != tag.name;
     let tag_label = div()
         .flex_auto()
         .min_w_0()
@@ -355,9 +379,11 @@ fn tag_chip(
         .child(div().size(ui_rem(8.0)).flex_none().rounded_full().bg(color))
         .child(div().w_full().min_w_0().truncate().child(display_name));
 
+    let pinned = matches!(style, ChipStyle::Bar { pinned: true, .. });
     let preview_size = Rc::new(Cell::new(None));
     let drag_data = TagDrag {
         tag_id,
+        pinned,
         tag: tag.clone(),
         selected,
         preview_size: preview_size.clone(),
@@ -390,6 +416,8 @@ fn tag_chip(
         .hover(|this| {
             this.bg(if selected {
                 theme.primary.opacity(0.22)
+            } else if matches!(style, ChipStyle::Bar { .. }) {
+                theme.secondary_hover
             } else {
                 theme.background
             })
@@ -399,10 +427,42 @@ fn tag_chip(
             let name = tag.name.clone();
             this.managed_tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         })
-        .child(tag_label)
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .when(!color_only, |this| this.child(tag_label))
+        .when(color_only, |this| {
+            this.size(ui_rem(26.0)).justify_center().child(
+                div()
+                    .size(ui_rem(14.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.foreground.opacity(0.18))
+                    .bg(color),
+            )
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
             this.select_tag(tag_id, cx);
+            if matches!(style, ChipStyle::Bar { .. }) {
+                this.tags_bar_reveal = Some(tag_id);
+                if this.tags_bar_expanded && !config_runtime::clipboard_config(cx).tags_multi_select
+                {
+                    this.collapse_tags_bar(window, cx);
+                }
+            }
         }));
+
+    if let ChipStyle::Bar { pinned, .. } = style {
+        let main = cx.entity();
+        chip = chip
+            .flex_none()
+            .border_color(if selected {
+                theme.primary
+            } else {
+                theme.border.opacity(0.0)
+            })
+            .when(!selected, |this| this.bg(theme.background.opacity(0.0)))
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                bar::open_menu(main.clone(), tag_id, pinned, event, window, cx);
+            });
+    }
 
     let preview_size_for_prepaint = preview_size.clone();
     chip = chip.on_prepaint_bounds(move |prepaint, _, _| {
@@ -490,7 +550,7 @@ fn tag_chip(
         },
     )
     .drag_over::<TagDrag>(move |this, drag, _, cx| {
-        if drag.tag_id != tag_id {
+        if drag.tag_id != tag_id && drag.pinned == pinned {
             this.bg(cx.theme().drop_target)
         } else {
             this
@@ -499,7 +559,7 @@ fn tag_chip(
     .can_drop(move |dragged, _, _| {
         dragged
             .downcast_ref::<TagDrag>()
-            .is_some_and(|drag| drag.tag_id != tag_id)
+            .is_some_and(|drag| drag.tag_id != tag_id && drag.pinned == pinned)
     })
     .on_drag_move(
         cx.listener(move |this, event: &DragMoveEvent<TagDrag>, window, cx| {
@@ -508,6 +568,10 @@ fn tag_chip(
             };
             if !event.bounds.contains(&window.mouse_position()) {
                 this.clear_tag_drag_hover(tag_id);
+                return;
+            }
+            if drag.pinned != pinned {
+                this.clear_tag_drop_target();
                 return;
             }
             if drag.tag_id == tag_id {
@@ -551,6 +615,15 @@ fn render_tag_drag_preview(
     } else {
         theme.foreground
     };
+    if width <= px(27.0 * crate::ui::scale::window_scale(window)) {
+        return h_flex()
+            .size(width)
+            .justify_center()
+            .rounded_md()
+            .bg(theme.background)
+            .child(div().size(ui_rem(14.0)).rounded_full().bg(color))
+            .into_any_element();
+    }
     let max_text_width = (width - px(38.0 * crate::ui::scale::window_scale(window))).max(px(1.0));
     let display_name = truncate_tag_name(&tag.name, max_text_width, window);
     div()
@@ -649,84 +722,14 @@ pub(crate) fn render_external(
     render_panel(main, window, cx, false, Some(horizontal))
 }
 
-fn render_panel(
+fn search_box(
     main: &MainWindow,
+    external: bool,
+    search_width: Option<f32>,
     window: &Window,
     cx: &Context<MainWindow>,
-    sidebar_layout: bool,
-    external: Option<bool>,
-) -> AnyElement {
-    if !main.tags_panel_open {
-        return div().id("tags-panel").into_any_element();
-    }
-    let horizontal = external == Some(true);
-    let vertical_external = external == Some(false);
-
+) -> impl IntoElement {
     let theme = cx.theme().colors;
-    let clipboard = config_runtime::clipboard_config(cx);
-    let clear_tags_on_tab_switch = clipboard.clear_tags_on_tab_switch;
-    let tags_multi_select = clipboard.tags_multi_select;
-    let appearance = config_runtime::appearance_config(cx);
-    let titlebar_position = appearance.titlebar_position;
-    let material_enabled = appearance.window_material != WindowMaterial::Disabled;
-    let translator = i18n::translator(cx);
-    let scale = crate::ui::scale::window_scale(window);
-    let external_layout = external.map(|_| super::super::tags_window::content_layout(window, cx));
-    let panel_width = if let Some((size, _)) = external_layout {
-        size.width
-    } else if sidebar_layout {
-        px(sidebar_panel_width(
-            main.tags_panel_width,
-            f32::from(window.viewport_size().width) / scale,
-        ) * scale)
-    } else {
-        window.viewport_size().width * 0.65 + px(1.0)
-    };
-    let content_width = panel_width - px(16.0 * scale);
-    let compact = horizontal && panel_width < px(400.0 * scale);
-    let button_size = if compact {
-        18.0
-    } else if horizontal {
-        28.0
-    } else if vertical_external {
-        26.0
-    } else {
-        24.0
-    };
-    let search_width = if compact {
-        (f32::from(panel_width) / scale - 180.0).clamp(46.0, 120.0)
-    } else {
-        150.0
-    };
-    let max_text_width = if horizontal {
-        (panel_width - px((search_width + 6.0 * button_size + 82.0) * scale))
-            .clamp(px(24.0 * scale), px(240.0 * scale))
-    } else if vertical_external {
-        content_width - px(30.0 * scale + 3.0)
-    } else {
-        content_width - px(38.0 * scale)
-    };
-    let tags_search_query = main.tags_search_query.trim().to_lowercase();
-    let visible_tags = main
-        .tags
-        .iter()
-        .filter(|tag| tag.name.to_lowercase().contains(&tags_search_query))
-        .collect::<Vec<_>>();
-    let visible_tag_ids = visible_tags.iter().map(|tag| tag.id).collect::<Vec<_>>();
-    let tag_chip_positions = main.tag_chip_positions.clone();
-    let tag_reorder_animation = main.tag_reorder_animation.as_ref();
-    let status_text = if main.tags_loading {
-        Some(translator.translate("main.tags.loading"))
-    } else if main.tags_error {
-        Some(translator.translate("main.tags.load_error"))
-    } else if main.tags.is_empty() {
-        Some(translator.translate("main.tags.empty"))
-    } else if visible_tags.is_empty() {
-        Some(translator.translate("main.tags.search_empty"))
-    } else {
-        None
-    };
-
     let tags_search_input = main
         .tags_search_input
         .as_ref()
@@ -776,10 +779,12 @@ fn render_panel(
     if let Some(clear_button) = clear_button {
         tags_search_input_element = tags_search_input_element.suffix(clear_button);
     }
-    let tags_search_box = crate::ui::common::search_field(theme, input_focused)
-        .h(ui_rem(if external.is_some() { 28.0 } else { 26.0 }))
-        .when(horizontal, |this| this.w(ui_rem(search_width)).flex_none())
-        .when(!horizontal, |this| this.flex_1())
+    crate::ui::common::search_field(theme, input_focused)
+        .h(ui_rem(if external { 28.0 } else { 26.0 }))
+        .when_some(search_width, |this, width| {
+            this.w(ui_rem(width)).flex_none()
+        })
+        .when(search_width.is_none(), |this| this.flex_1())
         .min_w_0()
         .capture_any_mouse_down(
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -797,108 +802,22 @@ fn render_panel(
             }),
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(tags_search_input_element);
+        .child(tags_search_input_element)
+}
 
-    let panel_background = crate::window_material::overlay_surface_color(cx, theme.secondary);
-
-    let mut panel = div()
-        .id("tags-panel")
-        .track_focus(&main.focus_handle)
-        .flex()
-        .flex_col()
-        .relative()
-        .overflow_hidden()
-        .occlude()
-        .bg(panel_background)
-        .when(external.is_none(), |this| {
-            crate::window_material::blur_overlay(this, cx)
-        })
-        .border(px(0.5))
-        .border_color(theme.border)
-        .when(!material_enabled, |this| this.shadow_lg())
-        .on_mouse_move_all({
-            let main_window = cx.entity().downgrade();
-            move |event: &gpui::MouseMoveEvent, phase, _, window, cx| {
-                if phase == gpui::DispatchPhase::Capture {
-                    main_window
-                        .update(cx, |this, cx| {
-                            if let Some((start_x, start_width)) = this.tags_panel_resize_start {
-                                if event.dragging() {
-                                    let scale = crate::ui::scale::window_scale(window);
-                                    let width = sidebar_panel_width(
-                                        start_width + f32::from(event.position.x - start_x) / scale,
-                                        f32::from(window.viewport_size().width) / scale,
-                                    );
-                                    if this.tags_panel_width != width {
-                                        this.tags_panel_width = width;
-                                        this.adaptive_item_heights.clear();
-                                        this.invalidate_list_layout_cache();
-                                        cx.notify();
-                                    }
-                                    cx.stop_propagation();
-                                } else {
-                                    this.finish_tags_panel_resize(cx);
-                                }
-                            }
-                        })
-                        .ok();
-                }
-            }
-        })
-        .on_mouse_up_all({
-            let main_window = cx.entity().downgrade();
-            move |event, phase, _, _, cx| {
-                if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
-                    main_window
-                        .update(cx, |this, cx| {
-                            this.finish_tags_panel_resize(cx);
-                        })
-                        .ok();
-                }
-            }
-        })
-        .on_drop(cx.listener(|this, drag: &TagDrag, _, cx| {
-            #[cfg(target_os = "windows")]
-            DragPreviewService::hide(cx);
-            if this
-                .tag_drop_target
-                .is_some_and(|target| target.source_id == drag.tag_id)
-            {
-                cx.stop_propagation();
-                this.commit_tag_reorder_preview(cx);
-            } else if this.cancel_tag_reorder_preview() {
-                cx.notify();
-            }
-        }))
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                #[cfg(target_os = "windows")]
-                if this.tag_drag_source_id.is_some() {
-                    DragPreviewService::hide(cx);
-                }
-                if this.cancel_tag_reorder_preview() {
-                    cx.notify();
-                }
-            }),
-        )
-        .when(external.is_some(), |this| {
-            this.capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key != "escape" || cx.has_active_drag() {
-                    return;
-                }
-                cx.stop_propagation();
-                if this.tags_search_query.is_empty() {
-                    window.blur(cx);
-                    this.tags_panel_open = false;
-                } else if let Some(input) = this.tags_search_input.clone() {
-                    this.tags_search_query.clear();
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                }
-                cx.notify();
-            }))
-        });
-    let actions = h_flex()
+fn panel_actions(
+    main: &MainWindow,
+    button_size: f32,
+    external: Option<bool>,
+    cx: &Context<MainWindow>,
+) -> gpui::Div {
+    let theme = cx.theme().colors;
+    let translator = i18n::translator(cx);
+    let clipboard = config_runtime::clipboard_config(cx);
+    let vertical_external = external == Some(false);
+    let clear_tags_on_tab_switch = clipboard.clear_tags_on_tab_switch;
+    let tags_multi_select = clipboard.tags_multi_select;
+    h_flex()
         .flex_none()
         .max_w_full()
         .when(external.is_none(), |this| this.flex_wrap().gap(ui_rem(4.0)))
@@ -964,7 +883,282 @@ fn render_panel(
             button_size,
             theme,
             cx,
-        ));
+        ))
+}
+
+fn panel_events(
+    panel: gpui::Stateful<gpui::Div>,
+    cx: &Context<MainWindow>,
+) -> gpui::Stateful<gpui::Div> {
+    panel
+        .on_mouse_move_all({
+            let main_window = cx.entity().downgrade();
+            move |event: &gpui::MouseMoveEvent, phase, _, window, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    main_window
+                        .update(cx, |this, cx| {
+                            if let Some((start_x, start_width)) = this.tags_panel_resize_start {
+                                if event.dragging() {
+                                    let scale = crate::ui::scale::window_scale(window);
+                                    let desired =
+                                        start_width + f32::from(event.position.x - start_x) / scale;
+                                    let viewport = f32::from(window.viewport_size().width) / scale;
+                                    let (current, width) = if this.tags_bar_mode.is_some() {
+                                        (
+                                            &mut this.tags_bar_width,
+                                            bar::bar_width(desired, viewport),
+                                        )
+                                    } else {
+                                        (
+                                            &mut this.tags_panel_width,
+                                            sidebar_panel_width(desired, viewport),
+                                        )
+                                    };
+                                    if *current != width {
+                                        *current = width;
+                                        this.adaptive_item_heights.clear();
+                                        this.invalidate_list_layout_cache();
+                                        cx.notify();
+                                    }
+                                    cx.stop_propagation();
+                                } else {
+                                    this.finish_tags_panel_resize(cx);
+                                }
+                            }
+                        })
+                        .ok();
+                }
+            }
+        })
+        .on_mouse_up_all({
+            let main_window = cx.entity().downgrade();
+            move |event, phase, _, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                    main_window
+                        .update(cx, |this, cx| {
+                            this.finish_tags_panel_resize(cx);
+                        })
+                        .ok();
+                }
+            }
+        })
+        .on_drop(cx.listener(|this, drag: &TagDrag, _, cx| {
+            #[cfg(target_os = "windows")]
+            DragPreviewService::hide(cx);
+            if this
+                .tag_drop_target
+                .is_some_and(|target| target.source_id == drag.tag_id)
+            {
+                cx.stop_propagation();
+                this.commit_tag_reorder_preview(cx);
+            } else if this.cancel_tag_reorder_preview() {
+                cx.notify();
+            }
+        }))
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                #[cfg(target_os = "windows")]
+                if this.tag_drag_source_id.is_some() {
+                    DragPreviewService::hide(cx);
+                }
+                if this.cancel_tag_reorder_preview() {
+                    cx.notify();
+                }
+            }),
+        )
+}
+
+fn resize_handle(
+    main: &MainWindow,
+    panel_width: Pixels,
+    scale: f32,
+    cx: &Context<MainWindow>,
+) -> impl IntoElement {
+    let theme = cx.theme().colors;
+    div()
+        .id("tags-panel-resize-handle")
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(ui_rem(5.0))
+        .cursor_col_resize()
+        .hover(|this| this.bg(theme.border))
+        .when(main.tags_panel_resize_start.is_some(), |this| {
+            this.bg(theme.ring)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.window_drag_start = None;
+                this.tags_panel_resize_start =
+                    Some((event.position.x, f32::from(panel_width) / scale));
+                cx.notify();
+            }),
+        )
+}
+
+fn scroll_fade(
+    scroll: &gpui::ScrollHandle,
+    scale: f32,
+    panel_background: Hsla,
+) -> impl IntoElement {
+    let scroll = scroll.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let offset = -scroll.offset().x;
+            let width = px(12.0 * scale).min(bounds.size.width / 2.0);
+            for (visible, x, angle) in [
+                (offset > px(0.0), bounds.left(), 90.0),
+                (
+                    offset < scroll.max_offset().x,
+                    bounds.right() - width,
+                    270.0,
+                ),
+            ] {
+                if visible {
+                    let rect = Bounds::new(
+                        point(x, bounds.top()),
+                        gpui::size(width, bounds.size.height),
+                    );
+                    window.paint_quad(gpui::fill(
+                        rect,
+                        gpui::linear_gradient(
+                            angle,
+                            gpui::linear_color_stop(panel_background, 0.0),
+                            gpui::linear_color_stop(panel_background.opacity(0.0), 1.0),
+                        ),
+                    ));
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+fn render_panel(
+    main: &MainWindow,
+    window: &Window,
+    cx: &Context<MainWindow>,
+    sidebar_layout: bool,
+    external: Option<bool>,
+) -> AnyElement {
+    if !main.tags_panel_open {
+        return div().id("tags-panel").into_any_element();
+    }
+    let horizontal = external == Some(true);
+    let vertical_external = external == Some(false);
+
+    let theme = cx.theme().colors;
+    let clipboard = config_runtime::clipboard_config(cx);
+    let appearance = config_runtime::appearance_config(cx);
+    let titlebar_position = appearance.titlebar_position;
+    let material_enabled = appearance.window_material != WindowMaterial::Disabled;
+    let translator = i18n::translator(cx);
+    let scale = crate::ui::scale::window_scale(window);
+    let external_layout = external.map(|_| super::super::tags_window::content_layout(window, cx));
+    let panel_width = if let Some((size, _)) = external_layout {
+        size.width
+    } else if sidebar_layout {
+        px(sidebar_panel_width(
+            main.tags_panel_width,
+            f32::from(window.viewport_size().width) / scale,
+        ) * scale)
+    } else {
+        window.viewport_size().width * 0.65 + px(1.0)
+    };
+    let content_width = panel_width - px(16.0 * scale);
+    let compact = horizontal && panel_width < px(400.0 * scale);
+    let button_size = if compact {
+        18.0
+    } else if horizontal {
+        28.0
+    } else if vertical_external {
+        26.0
+    } else {
+        24.0
+    };
+    let search_width = if compact {
+        (f32::from(panel_width) / scale - 180.0).clamp(46.0, 120.0)
+    } else {
+        150.0
+    };
+    let max_text_width = if horizontal {
+        (panel_width - px((search_width + 6.0 * button_size + 82.0) * scale))
+            .clamp(px(24.0 * scale), px(240.0 * scale))
+    } else if vertical_external {
+        content_width - px(30.0 * scale + 3.0)
+    } else {
+        content_width - px(38.0 * scale)
+    };
+    let tags_search_query = main.tags_search_query.trim().to_lowercase();
+    let visible_tags = main
+        .tags
+        .iter()
+        .filter(|tag| tag.name.to_lowercase().contains(&tags_search_query))
+        .collect::<Vec<_>>();
+    let visible_tag_ids = visible_tags.iter().map(|tag| tag.id).collect::<Vec<_>>();
+    let tag_chip_positions = main.tag_chip_positions.clone();
+    let tag_reorder_animation = main.tag_reorder_animation.as_ref();
+    let status_text = if main.tags_loading {
+        Some(translator.translate("main.tags.loading"))
+    } else if main.tags_error {
+        Some(translator.translate("main.tags.load_error"))
+    } else if main.tags.is_empty() {
+        Some(translator.translate("main.tags.empty"))
+    } else if visible_tags.is_empty() {
+        Some(translator.translate("main.tags.search_empty"))
+    } else {
+        None
+    };
+
+    let has_search_text = !main.tags_search_query.is_empty();
+    let tags_search_box = search_box(
+        main,
+        external.is_some(),
+        horizontal.then_some(search_width),
+        window,
+        cx,
+    );
+    let panel_background = crate::window_material::overlay_surface_color(cx, theme.secondary);
+
+    let mut panel = div()
+        .id("tags-panel")
+        .track_focus(&main.focus_handle)
+        .flex()
+        .flex_col()
+        .relative()
+        .overflow_hidden()
+        .occlude()
+        .bg(panel_background)
+        .when(external.is_none(), |this| {
+            crate::window_material::blur_overlay(this, cx)
+        })
+        .border(px(0.5))
+        .border_color(theme.border)
+        .when(!material_enabled, |this| this.shadow_lg())
+        .map(|panel| panel_events(panel, cx))
+        .when(external.is_some(), |this| {
+            this.capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" || cx.has_active_drag() {
+                    return;
+                }
+                cx.stop_propagation();
+                if this.tags_search_query.is_empty() {
+                    window.blur(cx);
+                    this.tags_panel_open = false;
+                } else if let Some(input) = this.tags_search_input.clone() {
+                    this.tags_search_query.clear();
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                cx.notify();
+            }))
+        });
+    let actions = panel_actions(main, button_size, external, cx);
     let list = h_flex()
         .on_children_prepainted(move |children_bounds, _, _| {
             let mut positions = tag_chip_positions.borrow_mut();
@@ -1002,7 +1196,7 @@ fn render_panel(
                     tag,
                     main.selected_tag_ids.contains(&tag.id),
                     main.is_tag_drag_source(tag.id),
-                    external,
+                    ChipStyle::Panel(external),
                     max_text_width,
                     window,
                     cx,
@@ -1055,44 +1249,7 @@ fn render_panel(
                             .track_scroll(scroll)
                             .child(list),
                     )
-                    .child({
-                        let scroll = scroll.clone();
-                        gpui::canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let offset = -scroll.offset().x;
-                                let width = px(12.0 * scale).min(bounds.size.width / 2.0);
-                                for (visible, x, angle) in [
-                                    (offset > px(0.0), bounds.left(), 90.0),
-                                    (
-                                        offset < scroll.max_offset().x,
-                                        bounds.right() - width,
-                                        270.0,
-                                    ),
-                                ] {
-                                    if visible {
-                                        let rect = Bounds::new(
-                                            point(x, bounds.top()),
-                                            gpui::size(width, bounds.size.height),
-                                        );
-                                        window.paint_quad(gpui::fill(
-                                            rect,
-                                            gpui::linear_gradient(
-                                                angle,
-                                                gpui::linear_color_stop(panel_background, 0.0),
-                                                gpui::linear_color_stop(
-                                                    panel_background.opacity(0.0),
-                                                    1.0,
-                                                ),
-                                            ),
-                                        ));
-                                    }
-                                }
-                            },
-                        )
-                        .absolute()
-                        .size_full()
-                    }),
+                    .child(scroll_fade(scroll, scale, panel_background)),
             )
             .child(divider())
             .child(actions);
@@ -1152,30 +1309,7 @@ fn render_panel(
             .h_full()
             .flex_none()
             .border_r(px(0.5))
-            .child(
-                div()
-                    .id("tags-panel-resize-handle")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(ui_rem(5.0))
-                    .cursor_col_resize()
-                    .hover(|this| this.bg(theme.border))
-                    .when(main.tags_panel_resize_start.is_some(), |this| {
-                        this.bg(theme.ring)
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.window_drag_start = None;
-                            this.tags_panel_resize_start =
-                                Some((event.position.x, f32::from(panel_width) / scale));
-                            cx.notify();
-                        }),
-                    ),
-            );
+            .child(resize_handle(main, panel_width, scale, cx));
         if animate {
             return panel
                 .with_animation("tags-sidebar-open", animation, move |panel, reveal| {

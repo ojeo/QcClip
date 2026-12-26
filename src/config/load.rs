@@ -777,6 +777,27 @@ fn read_clipboard(object: &Map<String, Value>, warnings: &mut Vec<String>) -> Cl
             default.tags_panel_external,
             warnings,
         ),
+        tags_bar_pinned: read_field(
+            object,
+            "tagsBarPinned",
+            "clipboard.tagsBarPinned",
+            default.tags_bar_pinned,
+            warnings,
+        ),
+        tags_bar_layout: read_field(
+            object,
+            "tagsBarLayout",
+            "clipboard.tagsBarLayout",
+            default.tags_bar_layout,
+            warnings,
+        ),
+        tags_bar_show_text: read_field(
+            object,
+            "tagsBarShowText",
+            "clipboard.tagsBarShowText",
+            default.tags_bar_show_text,
+            warnings,
+        ),
         tags_multi_select: read_field(
             object,
             "tagsMultiSelect",
@@ -1287,6 +1308,24 @@ mod tests {
         let loaded = super::from_str(&saved).unwrap().config;
         assert_eq!(loaded.cleanup_rules, [clear, custom, keep]);
         assert_eq!(loaded.clone().normalized(), loaded);
+    }
+
+    #[test]
+    fn tags_bar_preserves_legacy_settings_and_round_trips() {
+        use crate::config::TagsBarLayout;
+        let legacy = super::from_str(r#"{"clipboard":{"tagsPanelExternal":false}}"#)
+            .unwrap()
+            .config
+            .clipboard;
+        assert!(
+            !legacy.tags_panel_external && !legacy.tags_bar_pinned && legacy.tags_bar_show_text
+        );
+        assert_eq!(legacy.tags_bar_layout, TagsBarLayout::Horizontal);
+        let config = super::from_str(r#"{"clipboard":{"tagsPanelExternal":false,"tagsBarPinned":true,"tagsBarLayout":"vertical","tagsBarShowText":false}}"#).unwrap().config;
+        assert!(config.clipboard.tags_bar_pinned && !config.clipboard.tags_bar_show_text);
+        assert_eq!(config.clipboard.tags_bar_layout, TagsBarLayout::Vertical);
+        let saved = serde_json::to_string(&config).unwrap();
+        assert_eq!(super::from_str(&saved).unwrap().config, config);
     }
 
     #[test]

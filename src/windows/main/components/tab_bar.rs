@@ -523,7 +523,9 @@ pub fn render(
     } else {
         !filters.is_empty()
     };
-    let tags_visible = layout.is_visible(TabBarButton::Tags) && main.active_tab != TabId::Emoji;
+    let tags_button_enabled = layout.is_visible(TabBarButton::Tags)
+        && !config_runtime::clipboard_config(cx).tags_bar_pinned;
+    let tags_visible = tags_button_enabled && main.active_tab != TabId::Emoji;
     let horizontal_content_width_rem =
         (combined_width_rem - if tags_visible { 4.5 } else { 0.0 } - 1.5).max(0.0);
     let horizontal_pages_show_label = combined_horizontal
@@ -804,7 +806,7 @@ pub fn render(
                             .into_any_element()
                     })
                     .into_any_element(),
-                TabBarSection::Tags if layout.is_visible(TabBarButton::Tags) => div()
+                TabBarSection::Tags if tags_button_enabled => div()
                     .w_auto()
                     .min_w_auto()
                     .flex_none()

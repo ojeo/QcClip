@@ -784,6 +784,23 @@ pub(crate) fn dispatch_session_shortcut(id: SessionShortcutId, cx: &mut App) {
         return;
     }
     if id == SessionShortcutId::HideWindow {
+        // 默认 Esc 由系统快捷键接收，可能不会到达主窗口的按键监听器。
+        if let Some((window, main)) = cx
+            .try_global::<MainWindowService>()
+            .and_then(|service| Some((service.window?, service.main_view.clone()?)))
+            && main.read(cx).tags_bar_expanded
+            && crate::config_runtime::shortcuts_config(cx)
+                .hide_window
+                .binding
+                == crate::config::ShortcutsConfig::default()
+                    .hide_window
+                    .binding
+        {
+            let _ = window.update(cx, |_, window, cx| {
+                main.update(cx, |main, cx| main.collapse_tags_bar(window, cx));
+            });
+            return;
+        }
         hide_main_window_explicitly(cx);
         return;
     }

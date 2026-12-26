@@ -125,8 +125,32 @@ impl Render for MainWindow {
         );
         self.cleanup_image_cache(window);
         self.cleanup_file_list_cache(window, cx);
-        self.sync_tags_panel_host(clipboard.tags_panel_external);
-        if !clipboard.tags_panel_external {
+        let bar_mode = (clipboard.tags_bar_pinned
+            && layout.is_visible(crate::config::TabBarButton::Tags)
+            && self.active_tab != TabId::Emoji)
+            .then_some((clipboard.tags_bar_layout, clipboard.tags_bar_show_text));
+        if self.tags_bar_mode != bar_mode {
+            self.finish_tags_panel_resize(cx);
+            self.tags_bar_mode = bar_mode;
+            self.tags_bar_expanded = false;
+            self.tags_panel_open = false;
+            self.tags_button_bounds = None;
+            self.tags_bar_scroll = Default::default();
+            self.tags_search_scroll = Default::default();
+            self.tags_bar_reveal = self
+                .tags
+                .iter()
+                .find(|tag| self.selected_tag_ids.contains(&tag.id))
+                .map(|tag| tag.id);
+            self.cancel_tag_reorder_preview();
+            self.clear_bar_search(window, cx);
+            self.adaptive_item_heights.clear();
+            self.invalidate_list_layout_cache();
+        }
+        let internal_panel = !clipboard.tags_bar_pinned && !clipboard.tags_panel_external;
+        let external_panel = !clipboard.tags_bar_pinned && clipboard.tags_panel_external;
+        self.sync_tags_panel_host(external_panel);
+        if !external_panel {
             self.ensure_tags_search_input(window, cx);
             self.sync_tags_search_placeholder(window, cx);
         }
@@ -155,7 +179,9 @@ impl Render for MainWindow {
         let titlebar_position =
             effective_titlebar_position(appearance.titlebar_position, horizontal);
         let sidebar_layout = !horizontal && self.split_panes.is_none() && is_sidebar_layout(window);
-        if !sidebar_layout || !self.tags_panel_open || clipboard.tags_panel_external {
+        if !(sidebar_layout && self.tags_panel_open && internal_panel)
+            && bar_mode != Some((crate::config::TagsBarLayout::Vertical, true))
+        {
             self.finish_tags_panel_resize(cx);
         }
         if !sidebar_layout {
@@ -179,6 +205,29 @@ impl Render for MainWindow {
             } else {
                 self.render_clipboard_content(window, cx)
             }
+        };
+        let content = if let Some((direction, show_text)) = bar_mode {
+            let vertical = direction == crate::config::TagsBarLayout::Vertical;
+            let bar = tags_panel::render_bar(self, vertical, show_text, window, cx);
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(!vertical, |this| this.flex_col())
+                .child(bar)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(content),
+                )
+                .into_any_element()
+        } else {
+            content
         };
         let titlebar =
             title_bar::render(self, window, cx, titlebar_position, horizontal).into_any_element();
@@ -204,7 +253,7 @@ impl Render for MainWindow {
                 .flex()
                 .flex_row()
                 .children(tab_bar.take())
-                .when(!clipboard.tags_panel_external, |this| {
+                .when(internal_panel, |this| {
                     this.child(tags_panel::render(self, window, cx, true))
                 })
                 .child(content)
@@ -257,10 +306,23 @@ impl Render for MainWindow {
             root = root.child(body).children(tab_bar);
         }
 
-        if !sidebar_layout && !clipboard.tags_panel_external {
+        if !sidebar_layout && internal_panel {
             root = root.child(tags_panel::render(self, window, cx, false));
         }
 
+        if self.tags_bar_expanded {
+            root = root.capture_key_down(cx.listener(
+                |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape"
+                        && !event.keystroke.modifiers.modified()
+                        && !cx.has_active_drag()
+                    {
+                        this.collapse_tags_bar(window, cx);
+                        cx.stop_propagation();
+                    }
+                },
+            ));
+        }
         for (&title, &(completed, total)) in &self.background_progress {
             root = root.child(render_background_progress(title, completed, total, cx));
         }
